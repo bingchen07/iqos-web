@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>IQOS 藍牙控制台</title>
-<meta name="claude:search" content="非官方的 IQOS ILUMA 控制網頁，用瀏覽器的 Web Bluetooth 連接裝置，調整亮度、震動提示、FlexPuff、FlexBattery、暫停模式、智慧手勢、自動啟動與鎖定，並查看電量、電池電壓、韌體版本與使用統計。另有實驗性的 USB（WebHID）分頁可送出原始報告並記錄回應。版面左側是裝置插圖與電量，右側是設定面板，附示範模式與通訊紀錄。">
+<meta name="claude:search" content="非官方的 IQOS ILUMA 控制網頁，用瀏覽器的 Web Bluetooth 連接裝置，調整亮度、震動提示、FlexPuff、FlexBattery、暫停模式、智慧手勢、自動啟動與鎖定，可一鍵還原預設值，並查看電量、電池電壓、韌體版本與使用統計。另有實驗性的 USB（WebHID）分頁可送出原始報告並記錄回應。版面左側是裝置插圖與電量，右側是設定面板，附示範模式與通訊紀錄。">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;700;800&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
@@ -91,6 +91,11 @@ h2{font-size:20px;margin:0 0 4px;line-height:1.2}
 .log li{white-space:pre-wrap;overflow-wrap:anywhere}
 .log .tx{color:var(--sup)}
 .log .rx{color:var(--acc)}
+dialog{border:1px solid var(--line);border-radius:18px;background:var(--panel);color:var(--ink);padding:20px;width:min(520px,calc(100vw - 32px));max-height:calc(100dvh - 32px)}
+dialog::backdrop{background:#0009}
+.rrow{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:7px 0;border-top:1px solid var(--line);font-size:15px}
+.rrow select{min-width:96px}
+.tag{font-size:13px;color:var(--mute);margin-left:8px;white-space:nowrap}
 details summary{cursor:pointer;font-weight:700;font-size:18px;min-height:32px}
 .usb{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;align-items:start}
 .field{display:grid;gap:6px;margin-bottom:12px;font-size:15px}
@@ -158,6 +163,7 @@ footer a{color:inherit}
       <div class="row2">
         <button class="btn pri" id="find">尋找裝置（震動）</button>
         <button class="btn" id="reload">重新讀取</button>
+        <button class="btn" id="reset">還原原廠預設值</button>
       </div>
       <label class="pick">機型
         <select id="mPick">
@@ -275,6 +281,13 @@ footer a{color:inherit}
   </div>
 </section>
 </main>
+
+<dialog id="rDlg" aria-labelledby="rTtl">
+  <h2 id="rTtl">還原原廠預設值</h2>
+  <p class="mute" style="font-size:14px;margin:4px 0 10px">按「套用」會把下列的值寫入裝置。標示「官方」的是 IQOS 官方說明提到的預設值，其餘是推測，套用前可以自行調整。裝置本身沒有已知的恢復出廠指令，這裡是逐項寫回設定。</p>
+  <div id="rRows"></div>
+  <div class="row2" style="margin-top:16px"><button class="btn" id="rNo">取消</button><button class="btn pri" id="rGo">套用</button></div>
+</dialog>
 
 <footer>
   <div class="wrap">
@@ -593,6 +606,7 @@ function render() {
   $('#find').textContent = S.buzz ? '停止震動' : '尋找裝置（震動）';
   $('#find').disabled = !on || !cp.basic;
   $('#reload').disabled = !on || S.busy;
+  $('#reset').disabled = !on || !cp.basic || S.busy;
   $('#lockTxt').textContent = S.lock == null ? '裝置不回報目前狀態' : S.lock ? '上次送出：鎖定' : '上次送出：解鎖';
   $('#sgTxt').textContent = S.sg == null ? '用拿起、輕敲等手勢操作' : S.sg ? '上次送出：開啟' : '上次送出：關閉';
   for (const row of $$('.set[data-cap]')) {
@@ -693,6 +707,52 @@ for (const g of $$('.seg')) for (const b of g.querySelectorAll('button')) b.addE
   if (k === 'fb') { const old = S.fb; S.fb = v; render(); act('FlexBattery', () => S.link.sendAll([C.fbSet(v === 'eco'), C.fb]), () => { S.fb = old; }); }
   if (k === 'lock') { const old = S.lock; S.lock = v === 'on'; render(); act(v === 'on' ? '鎖定' : '解鎖', () => S.link.sendAll(v === 'on' ? C.lock : C.unlock), () => { S.lock = old; }); }
   if (k === 'sg') { const old = S.sg; S.sg = v === 'on'; render(); act('智慧手勢', () => S.link.sendAll([C.sgSet(v === 'on')]), () => { S.sg = old; }); }
+});
+
+/* ---------- 還原預設值 ---------- */
+const ONOFF = [['on', '開啟'], ['off', '關閉']];
+const RESET = [
+  {k: 'bright', n: '燈號亮度', cap: 'basic', o: [['high', '高'], ['low', '低']], d: 'high'},
+  {k: 'heat', n: '震動：開始加熱時', cap: 'basic', d: 'on'},
+  {k: 'use', n: '震動：可以開始使用時', cap: 'basic', d: 'on'},
+  {k: 'puff', n: '震動：即將結束時', cap: 'basic', d: 'on'},
+  {k: 'manual', n: '震動：手動結束時', cap: 'basic', d: 'on'},
+  {k: 'charge', n: '震動：開始充電時', cap: 'charge', d: 'on'},
+  {k: 'fp', n: 'FlexPuff', cap: 'flex', d: 'on', official: true},
+  {k: 'fb', n: 'FlexBattery', cap: 'flex', o: [['perf', '效能'], ['eco', '節能']], d: 'perf', official: true},
+  {k: 'pm', n: '暫停模式', cap: 'flex', d: 'on'},
+  {k: 'sg', n: '智慧手勢', cap: 'gesture', d: 'on'},
+  {k: 'as', n: '自動啟動', cap: 'auto', d: 'on', official: true},
+  {k: 'lock', n: '裝置鎖定', cap: 'basic', o: [['off', '解鎖'], ['on', '鎖定']], d: 'off'}
+];
+$('#reset').addEventListener('click', () => {
+  const cp = caps(model());
+  $('#rRows').replaceChildren(...RESET.filter(r => cp[r.cap]).map(r => {
+    const row = document.createElement('div'), lab = document.createElement('label'), tag = document.createElement('span'), sel = document.createElement('select');
+    row.className = 'rrow'; sel.id = 'r_' + r.k; lab.htmlFor = sel.id; lab.textContent = r.n;
+    tag.className = 'tag'; tag.textContent = r.official ? '官方' : '推測'; lab.append(tag);
+    for (const [v, t] of r.o || ONOFF) { const o = document.createElement('option'); o.value = v; o.textContent = t; sel.append(o); }
+    sel.value = r.d; row.append(lab, sel); return row;
+  }));
+  $('#rDlg').showModal();
+});
+$('#rNo').addEventListener('click', () => $('#rDlg').close());
+$('#rGo').addEventListener('click', async () => {
+  const cp = caps(model()), v = {};
+  for (const r of RESET) { const el = $('#r_' + r.k); if (el) v[r.k] = el.value; }
+  $('#rDlg').close();
+  const on = k => v[k] === 'on';
+  await act('還原預設值', async () => {
+    const L = S.link;
+    await L.sendAll(C.brightSet[v.bright]);
+    await L.sendAll(vibCmds({heat: on('heat'), use: on('use'), puff: on('puff'), manual: on('manual'), charge: on('charge')}, cp));
+    if (cp.flex) { await L.sendAll([C.fpSet(on('fp'))]); await L.sendAll([C.fbSet(v.fb === 'eco'), C.fb]); await L.sendAll([C.pmSet(on('pm')), C.pm]); }
+    if (cp.gesture) { await L.sendAll([C.sgSet(on('sg'))]); S.sg = on('sg'); }
+    if (cp.auto) await L.sendAll([C.asSet(on('as'))]);
+    await L.sendAll(v.lock === 'on' ? C.lock : C.unlock); S.lock = v.lock === 'on';
+    await sleep(300);
+  });
+  if (S.link) await readAll();
 });
 
 async function copyText(t, btn) {
