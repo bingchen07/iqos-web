@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>IQOS 藍牙控制台</title>
-<meta name="claude:search" content="非官方的 IQOS ILUMA 控制網頁，用瀏覽器的 Web Bluetooth 連接裝置，調整亮度、震動提示、FlexPuff、FlexBattery、暫停模式、智慧手勢、自動啟動與鎖定，可一鍵還原預設值，並查看電量、電池電壓、韌體版本與使用統計。另有實驗性的 USB（WebHID）分頁可送出原始報告並記錄回應。版面左側是裝置插圖與電量，右側是設定面板，附示範模式與通訊紀錄。">
+<meta name="claude:search" content="非官方的 IQOS ILUMA 控制網頁，用瀏覽器的 Web Bluetooth 連接裝置，調整亮度、震動提示、FlexPuff、FlexBattery、暫停模式、智慧手勢、自動啟動與鎖定，可一鍵還原預設值，並查看電量、電池電壓、韌體版本與使用統計。另有實驗性的 USB（WebHID）分頁可檢查裝置是否接上 USB、藍牙是否開啟，並送出原始報告、記錄回應。版面左側是裝置插圖與電量，右側是設定面板，附示範模式與通訊紀錄。">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;700;800&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
@@ -74,6 +74,10 @@ h2{font-size:20px;margin:0 0 4px;line-height:1.2}
 .set:first-of-type{border-top:0}
 .set b{display:block;font-weight:500}
 .set small{display:block;color:var(--mute);font-size:13px;line-height:1.4}
+.set small.st{font-size:15px;color:var(--ink)}
+.st[data-s=ok]{color:light-dark(#0a7a45,#5fd39a);font-weight:500}
+.st[data-s=bad]{color:var(--acc)}
+.set .btn{flex:none}
 .set.na small::after{content:"（此機型不支援）"}
 .sw{flex:none;width:56px;height:32px;border-radius:99px;border:0;background:color-mix(in srgb,var(--mute) 35%,transparent);position:relative;cursor:pointer;padding:0}
 .sw::after{content:"";position:absolute;top:4px;left:4px;width:24px;height:24px;border-radius:50%;background:#fff;box-shadow:0 1px 3px #0004;transition:left .15s}
@@ -244,6 +248,12 @@ footer a{color:inherit}
 
 <section id="vUsb" hidden>
   <p class="note err" style="margin-top:18px">實驗功能：IQOS 充電盒接上電腦時會被認成 USB HID 裝置（廠商 ID 0x2759），但它的 USB 指令格式沒有公開，也還沒有人破解。這一頁只能讓你送出原始資料、記錄回應，不保證任何指令有效。韌體更新請用官方工具。</p>
+  <section class="card" style="margin-top:18px">
+    <h2>連線檢查</h2>
+    <p class="mute">USB 只能確認機子有沒有接上電腦。藍牙有沒有開，是用這台電腦的藍牙去找機子的訊號來判斷的。</p>
+    <div class="set"><div><b>USB</b><small class="st" id="kUsb">尚未偵測</small></div><button class="btn" id="kUsbBtn">偵測 USB</button></div>
+    <div class="set"><div><b>機子的藍牙</b><small class="st" id="kBt">尚未檢查</small></div><button class="btn" id="kBtBtn">檢查藍牙</button></div>
+  </section>
   <p class="note" id="uNote" role="status"></p>
   <div class="usb" style="margin-top:18px">
     <section class="card">
@@ -845,6 +855,76 @@ $('#uFeatOut').addEventListener('click', () => usend('feat'));
 $('#uFeatIn').addEventListener('click', () => usend('in'));
 $('#uCp').addEventListener('click', e => copyText(U.log.map(x => x.text).join('\n'), e.currentTarget));
 $('#uClr').addEventListener('click', () => { U.log.length = 0; $('#uLog').replaceChildren(); });
+
+/* ---------- 連線檢查：USB 是否接上、機子藍牙是否開啟 ---------- */
+const VID = 0x2759;
+const kset = (id, text, s) => { const e = $(id); e.textContent = text; e.dataset.s = s || ''; };
+const granted = () => { try { return localStorage.getItem('iqosUsbOk') === '1'; } catch (e) { return false; } };
+async function usbFind() {
+  try { const d = navigator.usb && (await navigator.usb.getDevices()).find(x => x.vendorId === VID); if (d) return d; } catch (e) {}
+  try { const d = navigator.hid && (await navigator.hid.getDevices()).find(x => x.vendorId === VID); if (d) return d; } catch (e) {}
+  return null;
+}
+async function usbRefresh(plugged) {
+  const d = await usbFind();
+  if (d) { kset('#kUsb', `已接上：${d.productName || 'IQOS 裝置'}`, 'ok'); if (plugged) btCheck(false); }
+  else if (granted()) kset('#kUsb', '沒有偵測到。請確認傳輸線已插好，而且是可以傳輸資料的線。', 'bad');
+  else kset('#kUsb', '尚未偵測。請先插上 USB，再按「偵測 USB」授權一次，之後插拔會自動更新。');
+}
+$('#kUsbBtn').addEventListener('click', async () => {
+  if (!navigator.usb && !navigator.hid) { kset('#kUsb', '這個瀏覽器不支援 USB 偵測，請用 Chrome 或 Edge。', 'bad'); return; }
+  try {
+    const f = {filters: [{vendorId: VID}]};
+    const d = navigator.usb ? await navigator.usb.requestDevice(f) : (await navigator.hid.requestDevice(f))[0];
+    if (!d) throw Object.assign(new Error('沒有選擇裝置'), {name: 'NotFoundError'});
+    try { localStorage.setItem('iqosUsbOk', '1'); } catch (e) {}
+    kset('#kUsb', `已接上：${d.productName || 'IQOS 裝置'}`, 'ok');
+    btCheck(false);
+  } catch (e) {
+    if (e.name === 'NotFoundError') kset('#kUsb', '沒有選到裝置。如果清單是空的，代表電腦沒有偵測到機子：請換一條可以傳輸資料的線再試。', 'bad');
+    else if (e.name === 'SecurityError' || e.name === 'NotAllowedError') kset('#kUsb', '瀏覽器不允許這個頁面使用 USB，請用獨立網址開啟。', 'bad');
+    else kset('#kUsb', '偵測失敗：' + e.message, 'bad');
+  }
+});
+for (const api of [navigator.usb, navigator.hid]) {
+  api?.addEventListener('connect', e => { if (e.device.vendorId === VID) usbRefresh(true); });
+  api?.addEventListener('disconnect', e => { if (e.device.vendorId === VID) usbRefresh(false); });
+}
+async function btCheck(gesture) {
+  const bt = navigator.bluetooth;
+  if (!bt) { kset('#kBt', '這個瀏覽器不支援藍牙，請用電腦或 Android 上的 Chrome / Edge。', 'bad'); return; }
+  if (S.mode === 'ble') { kset('#kBt', `已開啟（本頁目前已連上 ${S.name}）`, 'ok'); return; }
+  try { if (bt.getAvailability && !(await bt.getAvailability())) { kset('#kBt', '這台電腦的藍牙沒有開，無法檢查。請先打開電腦的藍牙。', 'bad'); return; } } catch (e) {}
+  if (gesture) {
+    try {
+      const d = await bt.requestDevice({filters: [{services: [SVC]}, {namePrefix: 'IQOS'}], optionalServices: [SVC, 'device_information']});
+      kset('#kBt', `已開啟：在清單中找到 ${d.name || 'IQOS'}。要控制它，請到「藍牙控制」分頁按「連接 IQOS」。`, 'ok');
+    } catch (e) {
+      if (e.name === 'NotFoundError') kset('#kBt', '沒有選到裝置。清單裡如果沒有出現 IQOS，代表機子的藍牙沒開，或正被手機 App 連著。', 'bad');
+      else if (e.name === 'SecurityError' || e.name === 'NotAllowedError') kset('#kBt', '瀏覽器不允許這個頁面使用藍牙，請用獨立網址開啟。', 'bad');
+      else kset('#kBt', '檢查失敗：' + e.message, 'bad');
+    }
+    return;
+  }
+  /* 沒有使用者點擊時：只能監聽之前配對過的裝置（需瀏覽器支援） */
+  let devs = [];
+  try { if (bt.getDevices) devs = (await bt.getDevices()).filter(d => d.watchAdvertisements); } catch (e) {}
+  if (!devs.length) { kset('#kBt', '請按「檢查藍牙」，在跳出的清單裡找你的 IQOS。有出現就代表藍牙是開的。'); return; }
+  kset('#kBt', '正在搜尋機子的藍牙訊號…（約 8 秒）');
+  const ac = new AbortController();
+  const hit = await new Promise(res => {
+    const t = setTimeout(() => res(null), 8000);
+    for (const d of devs) {
+      d.addEventListener('advertisementreceived', e => { clearTimeout(t); res(e); }, {once: true});
+      d.watchAdvertisements({signal: ac.signal}).catch(() => {});
+    }
+  });
+  ac.abort();
+  if (hit) kset('#kBt', `已開啟：收到 ${hit.device.name || 'IQOS'} 的訊號（強度 ${hit.rssi} dBm）`, 'ok');
+  else kset('#kBt', '8 秒內沒有收到訊號。藍牙可能關著，或機子正被手機 App 連著。可以按「檢查藍牙」用清單再確認一次。', 'bad');
+}
+$('#kBtBtn').addEventListener('click', () => btCheck(true));
+usbRefresh(false);
 
 /* ---------- 分頁 ---------- */
 function route() {
