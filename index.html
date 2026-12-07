@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>IQOS 藍牙控制台</title>
-<meta name="claude:search" content="非官方的 IQOS ILUMA 控制網頁，用瀏覽器的 Web Bluetooth 連接裝置，調整亮度、震動提示、FlexPuff、FlexBattery、暫停模式、智慧手勢、自動啟動與鎖定，可一鍵還原預設值，並查看電量、電池電壓、韌體版本與使用統計。另有實驗性的 USB（WebHID）分頁可檢查裝置是否接上 USB、藍牙是否開啟，並送出原始報告、記錄回應。版面左側是裝置插圖與電量，右側是設定面板，附示範模式與通訊紀錄。">
+<meta name="claude:search" content="非官方的 IQOS ILUMA 控制網頁，用瀏覽器的 Web Bluetooth 連接裝置，調整亮度、震動提示、FlexPuff、FlexBattery、暫停模式、智慧手勢、自動啟動與鎖定，可一鍵還原預設值，並查看電量、電池電壓、韌體版本與使用統計。另有實驗性的 USB（WebHID）分頁可檢查裝置是否接上 USB、藍牙是否開啟、粗估藍牙訊號距離，並送出原始報告、記錄回應。版面左側是裝置插圖與電量，右側是設定面板，附示範模式與通訊紀錄。">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;700;800&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
@@ -78,6 +78,8 @@ h2{font-size:20px;margin:0 0 4px;line-height:1.2}
 .st[data-s=ok]{color:light-dark(#0a7a45,#5fd39a);font-weight:500}
 .st[data-s=bad]{color:var(--acc)}
 .set .btn{flex:none}
+.rssibar{height:8px;border-radius:99px;background:color-mix(in srgb,var(--mute) 30%,transparent);margin-top:8px;overflow:hidden;max-width:220px}
+.rssibar i{display:block;height:100%;width:0;border-radius:99px;background:var(--acc);transition:width .3s}
 .set.na small::after{content:"（此機型不支援）"}
 .sw{flex:none;width:56px;height:32px;border-radius:99px;border:0;background:color-mix(in srgb,var(--mute) 35%,transparent);position:relative;cursor:pointer;padding:0}
 .sw::after{content:"";position:absolute;top:4px;left:4px;width:24px;height:24px;border-radius:50%;background:#fff;box-shadow:0 1px 3px #0004;transition:left .15s}
@@ -255,6 +257,7 @@ footer a{color:inherit}
     <div class="set"><div><b>USB</b><small class="st" id="kUsb">尚未偵測</small></div><button class="btn" id="kUsbBtn">偵測 USB</button></div>
     <div class="set"><div><b>機子的藍牙</b><small class="st" id="kBt">尚未檢查</small></div><button class="btn" id="kBtBtn">檢查藍牙</button></div>
     <div class="set"><div><b>找不到？</b><small>列出附近所有藍牙裝置，看看機子用什麼名稱廣播</small></div><button class="btn" id="kScanBtn">列出全部</button></div>
+    <div class="set"><div><b>訊號強度／粗估距離</b><small class="st" id="kRssi">尚未量測</small><div class="rssibar" id="kRssiBar" hidden><i></i></div></div><button class="btn" id="kRssiBtn">量測</button></div>
   </section>
   <p class="note" id="uNote" role="status"></p>
   <div class="usb" style="margin-top:18px">
@@ -957,6 +960,44 @@ async function btScanAll() {
   }
 }
 $('#kScanBtn').addEventListener('click', btScanAll);
+let rssiAc = null;
+function rssiLabel(r) {
+  // 粗估：以 1 公尺處約 -59 dBm、路徑損耗指數 2 估算，只給範圍
+  const d = Math.pow(10, (-59 - r) / 20);
+  const near = d < 0.5 ? '很近（約半公尺內）' : d < 1.5 ? '約一公尺內' : d < 4 ? '數公尺內' : '較遠（數公尺以上）';
+  const pct = Math.max(0, Math.min(100, (r + 100) / 60 * 100)); // -100→0%, -40→100%
+  return {text: `${r} dBm · ${near}（僅供參考）`, pct};
+}
+async function btRssi() {
+  const bt = navigator.bluetooth;
+  if (!bt) { kset('#kRssi', '這個瀏覽器不支援藍牙，請用電腦或 Android 上的 Chrome / Edge。', 'bad'); return; }
+  if (rssiAc) { rssiAc.abort(); rssiAc = null; $('#kRssiBtn').textContent = '量測'; kset('#kRssi', '已停止量測。'); return; }
+  let d;
+  try { d = await bt.requestDevice({acceptAllDevices: true, optionalServices: [SVC, 'device_information']}); }
+  catch (e) {
+    if (e.name === 'NotFoundError') kset('#kRssi', '沒有選到裝置。清單空白代表電腦藍牙沒開。', 'bad');
+    else if (e.name === 'SecurityError' || e.name === 'NotAllowedError') kset('#kRssi', '瀏覽器不允許這個頁面使用藍牙，請用獨立網址開啟。', 'bad');
+    else kset('#kRssi', '量測失敗：' + e.message, 'bad');
+    return;
+  }
+  if (!d.watchAdvertisements) { kset('#kRssi', `你的瀏覽器不支援讀取廣播訊號，無法量距。可在 chrome://flags 開啟「Experimental Web Platform features」後重試。`, 'bad'); return; }
+  const name = d.name || 'IQOS';
+  kset('#kRssi', `正在量測「${name}」的訊號…（移動機子看數字變化，再按一次停止）`);
+  $('#kRssiBar').hidden = false;
+  rssiAc = new AbortController();
+  let got = false;
+  const to = setTimeout(() => { if (!got) kset('#kRssi', '收不到廣播訊號。機子的藍牙可能沒開，或正被手機 App 連著。', 'bad'); }, 8000);
+  d.addEventListener('advertisementreceived', e => {
+    got = true; clearTimeout(to);
+    if (typeof e.rssi !== 'number') { kset('#kRssi', `收到「${name}」的廣播，但這個瀏覽器沒有提供訊號強度數值。`, 'bad'); return; }
+    const {text, pct} = rssiLabel(e.rssi);
+    kset('#kRssi', `${name}：${text}`, 'ok');
+    $('#kRssiBar i').style.width = pct + '%';
+  });
+  try { await d.watchAdvertisements({signal: rssiAc.signal}); $('#kRssiBtn').textContent = '停止'; }
+  catch (e) { clearTimeout(to); rssiAc = null; kset('#kRssi', '無法開始量測：' + e.message, 'bad'); }
+}
+$('#kRssiBtn').addEventListener('click', btRssi);
 usbRefresh(false);
 
 /* ---------- 分頁 ---------- */
