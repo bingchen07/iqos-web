@@ -129,6 +129,7 @@ footer a{color:inherit}
 <main class="wrap">
 <section id="vBt">
   <p class="note" id="note" role="status"></p>
+  <div id="noteAct"></div>
   <div class="grid" style="margin-top:18px">
     <aside class="card dev" id="devCard">
       <div class="fig" id="fig">
@@ -253,6 +254,7 @@ footer a{color:inherit}
     <p class="mute">USB 只能確認機子有沒有接上電腦。藍牙有沒有開，是用這台電腦的藍牙去找機子的訊號來判斷的。</p>
     <div class="set"><div><b>USB</b><small class="st" id="kUsb">尚未偵測</small></div><button class="btn" id="kUsbBtn">偵測 USB</button></div>
     <div class="set"><div><b>機子的藍牙</b><small class="st" id="kBt">尚未檢查</small></div><button class="btn" id="kBtBtn">檢查藍牙</button></div>
+    <div class="set"><div><b>找不到？</b><small>列出附近所有藍牙裝置，看看機子用什麼名稱廣播</small></div><button class="btn" id="kScanBtn">列出全部</button></div>
   </section>
   <p class="note" id="uNote" role="status"></p>
   <div class="usb" style="margin-top:18px">
@@ -429,11 +431,10 @@ class Link {
 }
 
 class BleLink extends Link {
-  async open() {
-    this.dev = await navigator.bluetooth.requestDevice({
-      filters: [{services: [SVC]}, {namePrefix: 'IQOS'}],
-      optionalServices: [SVC, 'device_information']
-    });
+  async open(acceptAll) {
+    this.dev = await navigator.bluetooth.requestDevice(acceptAll
+      ? {acceptAllDevices: true, optionalServices: [SVC, 'device_information']}
+      : {filters: [{services: [SVC]}, {namePrefix: 'IQOS'}], optionalServices: [SVC, 'device_information']});
     this.dev.addEventListener('gattserverdisconnected', () => dropped(this));
     this.gatt = await this.dev.gatt.connect();
     const svc = await this.gatt.getPrimaryService(SVC);
@@ -514,7 +515,11 @@ const fresh = () => ({link: null, mode: 'none', name: '', pick: $('#mPick').valu
 let S = fresh();
 const model = () => S.pick || detect(S.name);
 
-function note(t, err) { const n = $('#note'); n.textContent = t || ''; n.classList.toggle('err', !!err); }
+function note(t, err) { const n = $('#note'); n.textContent = t || ''; n.classList.toggle('err', !!err); $('#noteAct').replaceChildren(); }
+function noteBtn(label, fn) {
+  const b = document.createElement('button'); b.className = 'btn'; b.textContent = label; b.style.marginTop = '10px';
+  b.addEventListener('click', fn); $('#noteAct').replaceChildren(b);
+}
 function batFrame(f) { if (f.length >= 3) { S.bat = f[2]; log('BAT', f, `電量 ${f[2]}%`); render(); } }
 function fw(f) { return f.length >= 10 ? `v${f[6]}.${f[7]}.${f[8]}.${f[9]}` : null; }
 function pn(f, holder) {
@@ -647,18 +652,21 @@ async function startDemo() {
   note('目前是示範模式，資料是模擬的。按右上角「連接 IQOS」連接你的裝置。');
   render(); await readAll();
 }
-async function connectBle() {
+async function connectBle(acceptAll) {
   if (!navigator.bluetooth) {
     note('這個瀏覽器不支援 Web Bluetooth。請用電腦或 Android 上的 Chrome / Edge 開啟；iPhone 請用 Bluefy 瀏覽器。', true);
     return;
   }
   const L = new BleLink();
   try {
-    note('請在跳出的視窗中選擇你的 IQOS…');
-    await L.open();
+    note(acceptAll ? '請在清單中找到你的裝置並選取…' : '請在跳出的視窗中選擇你的 IQOS…');
+    await L.open(acceptAll);
   } catch (e) {
     L.close();
-    if (e.name === 'NotFoundError') note('沒有選擇裝置。請確認 IQOS 已開機、靠近電腦，且沒有被手機 App 連著。', true);
+    if (e.name === 'NotFoundError') {
+      if (acceptAll) note('沒有選擇裝置。如果清單裡完全沒有任何裝置，代表電腦的藍牙沒開；如果有別的裝置卻沒有 IQOS，代表機子沒在廣播（藍牙沒開、或正被手機 App 連著）。', true);
+      else { note('篩選清單裡沒有看到 IQOS。它可能用了別的名稱廣播。可以改用完整清單，列出附近所有藍牙裝置再手動選取。', true); noteBtn('顯示全部藍牙裝置', () => connectBle(true)); }
+    }
     else if (e.name === 'SecurityError' || e.name === 'NotAllowedError') note('瀏覽器不允許這個頁面使用藍牙。如果頁面是嵌在其他網站或預覽視窗裡，請改用獨立網址（HTTPS 或 localhost）開啟。', true);
     else note('連線失敗：' + e.message, true);
     return;
@@ -924,6 +932,31 @@ async function btCheck(gesture) {
   else kset('#kBt', '8 秒內沒有收到訊號。藍牙可能關著，或機子正被手機 App 連著。可以按「檢查藍牙」用清單再確認一次。', 'bad');
 }
 $('#kBtBtn').addEventListener('click', () => btCheck(true));
+async function btScanAll() {
+  const bt = navigator.bluetooth;
+  if (!bt) { kset('#kBt', '這個瀏覽器不支援藍牙，請用電腦或 Android 上的 Chrome / Edge。', 'bad'); return; }
+  let d;
+  try { d = await bt.requestDevice({acceptAllDevices: true, optionalServices: [SVC, 'device_information']}); }
+  catch (e) {
+    if (e.name === 'NotFoundError') kset('#kBt', '沒有選到裝置。如果清單完全空白，代表電腦的藍牙沒開。', 'bad');
+    else if (e.name === 'SecurityError' || e.name === 'NotAllowedError') kset('#kBt', '瀏覽器不允許這個頁面使用藍牙，請用獨立網址開啟。', 'bad');
+    else kset('#kBt', '掃描失敗：' + e.message, 'bad');
+    return;
+  }
+  const name = d.name || '（沒有名稱）';
+  kset('#kBt', `選到「${name}」，正在確認是不是 IQOS…`);
+  try {
+    const g = await d.gatt.connect();
+    let has = false;
+    try { await g.getPrimaryService(SVC); has = true; } catch (e) {}
+    try { d.gatt.disconnect(); } catch (e) {}
+    if (has) kset('#kBt', `已開啟：「${name}」是可控制的 IQOS。到「藍牙控制」分頁按「連接 IQOS」就能用；若清單沒出現它，改按那裡的「顯示全部藍牙裝置」。`, 'ok');
+    else kset('#kBt', `連到了「${name}」，但它沒有 IQOS 的控制服務，應該不是 ILUMA 機子。`, 'bad');
+  } catch (e) {
+    kset('#kBt', `選到「${name}」，但連線失敗：${e.message}。若它確實是你的機子，請先在手機 App 中斷它。`, 'bad');
+  }
+}
+$('#kScanBtn').addEventListener('click', btScanAll);
 usbRefresh(false);
 
 /* ---------- 分頁 ---------- */
