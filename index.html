@@ -1,0 +1,804 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IQOS 藍牙控制台</title>
+<meta name="claude:search" content="非官方的 IQOS ILUMA 控制網頁，用瀏覽器的 Web Bluetooth 連接裝置，調整亮度、震動提示、FlexPuff、FlexBattery、暫停模式、智慧手勢、自動啟動與鎖定，並查看電量、電池電壓、韌體版本與使用統計。另有實驗性的 USB（WebHID）分頁可送出原始報告並記錄回應。版面左側是裝置插圖與電量，右側是設定面板，附示範模式與通訊紀錄。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;700;800&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE everyday tool, calm and exact, like a well-made device settings screen
+   IDEA the device's own companion screen: the holder and stick drawn large, settings listed beside it like a spec sheet
+   PICTURE the holder with a live battery window and the stick whose tip lights up while it buzzes
+   COLOUR warm stone ground, graphite device, heat coral accent, slate blue support
+   TYPE Manrope for figures and Latin + Noto Sans TC for Chinese text
+   LAYOUT laptop: device card left (sticky), setting panels in two columns right; phone: title, device, panels */
+:root{color-scheme:light dark;--bg:light-dark(#efede8,#111215);--panel:light-dark(#fff,#1a1c21);--ink:light-dark(#141418,#ecebe7);--mute:light-dark(#5b5b64,#a6a6ae);--line:light-dark(#dcd9d2,#2d3037);--acc:light-dark(#d9401f,#ff6a4d);--sup:light-dark(#26344f,#a9bce2);--soft:light-dark(#f6f4f0,#22252b);--warn:light-dark(#fff1ec,#3a201a)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 "Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif;overflow-x:clip}
+.num,h1,.big{font-family:Manrope,"Noto Sans TC",system-ui,sans-serif}
+.wrap{max-width:1240px;margin:0 auto;padding:0 max(4vw,16px)}
+header{background:var(--ink);color:var(--bg)}
+header .wrap{display:flex;flex-wrap:wrap;align-items:center;gap:14px 24px;padding-block:22px}
+h1{font-size:clamp(28px,4vw,40px);line-height:1.05;letter-spacing:-.02em;margin:0;font-weight:800}
+.sub{margin:4px 0 0;color:color-mix(in srgb,var(--bg) 72%,transparent);font-size:15px}
+.hd{flex:1 1 320px}
+.chip{display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border-radius:99px;font-size:14px;background:color-mix(in srgb,var(--bg) 14%,transparent);white-space:nowrap}
+.chip i{width:9px;height:9px;border-radius:50%;background:#888}
+.chip[data-s=ble] i{background:#3fcf8e}
+.chip[data-s=demo] i{background:var(--acc)}
+button,select,input,textarea{font:inherit;color:inherit}
+.btn{min-height:44px;padding:0 18px;border-radius:12px;border:1px solid var(--line);background:var(--panel);cursor:pointer;font-weight:500}
+.btn:hover{border-color:var(--ink)}
+.btn.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+.btn.pri:hover{filter:brightness(1.08)}
+header .btn{border-color:transparent}
+.btn:disabled,.sw:disabled,.seg button:disabled{opacity:.45;cursor:not-allowed}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+nav.tabs{display:flex;gap:4px;flex-wrap:wrap;padding-top:6px}
+nav.tabs a{color:color-mix(in srgb,var(--bg) 70%,transparent);text-decoration:none;padding:10px 16px 12px;border-radius:12px 12px 0 0;font-weight:500}
+nav.tabs a[aria-current=page]{background:var(--bg);color:var(--ink)}
+.note{margin:18px 0 0;padding:12px 16px;border-radius:12px;background:var(--soft);border:1px solid var(--line);font-size:15px}
+.note.err{background:var(--warn);border-color:color-mix(in srgb,var(--acc) 40%,var(--line))}
+.note:empty{display:none}
+main{padding-block:20px 48px}
+.grid{display:grid;grid-template-columns:minmax(0,380px) minmax(0,1fr);gap:20px;align-items:start}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:20px}
+.dev{position:sticky;top:16px}
+.fig{position:relative;aspect-ratio:300/300;max-height:330px;margin:-6px auto 0}
+.fig svg{position:absolute;inset:0;width:100%;height:100%}
+.buzz #dev{animation:bz .09s linear infinite}
+@keyframes bz{0%{transform:translateX(-2px)}50%{transform:translateX(2px)}100%{transform:translateX(-2px)}}
+@media(prefers-reduced-motion:reduce){.buzz #dev{animation:none}}
+.batt{display:flex;align-items:baseline;gap:10px;margin-top:4px}
+.big{font-size:clamp(48px,7vw,64px);font-weight:800;line-height:1;letter-spacing:-.03em}
+.mute{color:var(--mute)}
+dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 16px;margin:16px 0;font-size:15px}
+dt{color:var(--mute)}
+dd{margin:0;text-align:right;overflow-wrap:anywhere}
+.row2{display:flex;flex-wrap:wrap;gap:10px}
+.row2 .btn{flex:1 1 140px}
+label.pick{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px;font-size:15px}
+select,input[type=number],input[type=text],textarea{min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--soft);padding:8px 10px;font-size:16px}
+.panels{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
+.panels .wide{grid-column:1/-1}
+h2{font-size:20px;margin:0 0 4px;line-height:1.2}
+.card>p.mute{margin:0 0 10px;font-size:14px}
+.set{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px 0;border-top:1px solid var(--line)}
+.set:first-of-type{border-top:0}
+.set b{display:block;font-weight:500}
+.set small{display:block;color:var(--mute);font-size:13px;line-height:1.4}
+.set.na small::after{content:"（此機型不支援）"}
+.sw{flex:none;width:56px;height:32px;border-radius:99px;border:0;background:color-mix(in srgb,var(--mute) 35%,transparent);position:relative;cursor:pointer;padding:0}
+.sw::after{content:"";position:absolute;top:4px;left:4px;width:24px;height:24px;border-radius:50%;background:#fff;box-shadow:0 1px 3px #0004;transition:left .15s}
+.sw[aria-checked=true]{background:var(--acc)}
+.sw[aria-checked=true]::after{left:28px}
+.sw[aria-checked=mixed]::after{left:16px}
+.seg{flex:none;display:inline-flex;border:1px solid var(--line);border-radius:12px;padding:3px;background:var(--soft)}
+.seg button{min-height:38px;min-width:64px;padding:0 12px;border:0;border-radius:9px;background:none;cursor:pointer;white-space:nowrap}
+.seg button[aria-pressed=true]{background:var(--sup);color:var(--panel);font-weight:700}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(9em,1fr));gap:12px}
+.stats div{background:var(--soft);border-radius:12px;padding:12px 14px}
+.stats span{display:block;font-size:13px;color:var(--mute)}
+.stats strong{font-family:Manrope,sans-serif;font-size:28px;font-weight:800;white-space:nowrap}
+.log{margin:10px 0 0;padding:10px 12px;max-height:260px;overflow:auto;background:var(--soft);border-radius:10px;font:13px/1.5 ui-monospace,Menlo,Consolas,monospace;list-style:none}
+.log li{white-space:pre-wrap;overflow-wrap:anywhere}
+.log .tx{color:var(--sup)}
+.log .rx{color:var(--acc)}
+details summary{cursor:pointer;font-weight:700;font-size:18px;min-height:32px}
+.usb{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;align-items:start}
+.field{display:grid;gap:6px;margin-bottom:12px;font-size:15px}
+textarea{width:100%;min-height:90px;font-family:ui-monospace,Menlo,Consolas,monospace;resize:vertical}
+.chk{display:flex;align-items:center;gap:8px;font-size:15px;margin-bottom:12px}
+.chk input{width:20px;height:20px}
+footer{border-top:1px solid var(--line);padding-block:22px 40px;font-size:13px;color:var(--mute)}
+footer p{margin:0 0 6px;max-width:80ch}
+footer a{color:inherit}
+@media(max-width:900px){.grid,.usb{grid-template-columns:minmax(0,1fr)}.dev{position:static}.fig{max-height:260px}}
+@media(max-width:600px){.panels{grid-template-columns:minmax(0,1fr)}.card{padding:16px}.seg button{min-width:52px}}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <div class="hd">
+      <h1>IQOS 藍牙控制台</h1>
+      <p class="sub">非官方工具 · 在瀏覽器裡調整你自己的 IQOS ILUMA 設定</p>
+    </div>
+    <span class="chip" id="chip" data-s="none"><i></i><span id="chipT">未連線</span></span>
+    <button class="btn pri" id="conn">連接 IQOS</button>
+  </div>
+  <div class="wrap"><nav class="tabs" aria-label="分頁"><a href="#bluetooth" id="tBt" aria-current="page">藍牙控制</a><a href="#usb" id="tUsb">USB 實驗室</a></nav></div>
+</header>
+
+<main class="wrap">
+<section id="vBt">
+  <p class="note" id="note" role="status"></p>
+  <div class="grid" style="margin-top:18px">
+    <aside class="card dev" id="devCard">
+      <div class="fig" id="fig">
+        <svg viewBox="0 0 300 300" role="img" aria-label="裝置示意圖與電量">
+          <defs>
+            <linearGradient id="gH" x1="0" x2="1"><stop offset="0" stop-color="#3a3e46"/><stop offset="1" stop-color="#1a1c20"/></linearGradient>
+            <linearGradient id="gS" x1="0" x2="1"><stop offset="0" stop-color="#e4e1db"/><stop offset="1" stop-color="#a7a39b"/></linearGradient>
+            <linearGradient id="gB" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#5f7fc4"/><stop offset="1" stop-color="#a9c0f0"/></linearGradient>
+          </defs>
+          <ellipse cx="150" cy="284" rx="118" ry="9" fill="currentColor" opacity=".12"/>
+          <g id="dev">
+            <rect x="52" y="30" width="150" height="250" rx="40" fill="url(#gH)"/>
+            <rect x="53.5" y="31.5" width="147" height="247" rx="38.5" fill="none" stroke="#fff" stroke-opacity=".14"/>
+            <path d="M54 88h146" stroke="#000" stroke-opacity=".45" stroke-width="2"/>
+            <path d="M58 90h138" stroke="#fff" stroke-opacity=".08"/>
+            <rect x="113" y="120" width="28" height="134" rx="14" fill="#0c0d10"/>
+            <rect id="bFill" x="117" y="124" width="20" height="126" rx="10" fill="url(#gB)"/>
+            <circle cx="127" cy="60" r="4" fill="#fff" opacity=".22"/>
+            <rect x="220" y="22" width="38" height="258" rx="19" fill="url(#gS)"/>
+            <rect x="222" y="24" width="10" height="250" rx="5" fill="#fff" opacity=".35"/>
+            <rect x="225" y="226" width="28" height="3" rx="1.5" fill="#000" opacity=".18"/>
+            <circle id="sLed" cx="239" cy="58" r="6" fill="#77736c"/>
+          </g>
+        </svg>
+      </div>
+      <div class="batt"><span class="big num" id="bPct">—</span><span class="mute" id="bTxt">電量</span></div>
+      <dl>
+        <dt>名稱</dt><dd id="iName">—</dd>
+        <dt>機型</dt><dd id="iModel">—</dd>
+        <dt>電池電壓</dt><dd class="num" id="iVolt">—</dd>
+        <dt>韌體（本體）</dt><dd class="num" id="iFwS">—</dd>
+        <dt>韌體（充電盒）</dt><dd class="num" id="iFwH">—</dd>
+        <dt>產品編號</dt><dd id="iPn">—</dd>
+        <dt>型號字串</dt><dd id="iMn">—</dd>
+      </dl>
+      <div class="row2">
+        <button class="btn pri" id="find">尋找裝置（震動）</button>
+        <button class="btn" id="reload">重新讀取</button>
+      </div>
+      <label class="pick">機型
+        <select id="mPick">
+          <option value="">自動偵測</option>
+          <option value="IlumaOne">ILUMA ONE</option>
+          <option value="Iluma">ILUMA</option>
+          <option value="IlumaPrime">ILUMA PRIME</option>
+          <option value="IlumaIOne">ILUMA i ONE</option>
+          <option value="IlumaI">ILUMA i</option>
+          <option value="IlumaIPrime">ILUMA i PRIME</option>
+        </select>
+      </label>
+    </aside>
+
+    <div class="panels">
+      <section class="card">
+        <h2>燈號亮度</h2>
+        <p class="mute">裝置指示燈的亮度。</p>
+        <div class="set" data-cap="basic"><div><b>亮度</b><small>高亮度在戶外較清楚</small></div>
+          <div class="seg" data-k="bright"><button data-v="high">高</button><button data-v="low">低</button></div></div>
+      </section>
+
+      <section class="card">
+        <h2>裝置鎖定</h2>
+        <p class="mute">鎖定後裝置無法加熱，直到解鎖為止。</p>
+        <div class="set" data-cap="basic"><div><b>鎖定狀態</b><small id="lockTxt">裝置不回報目前狀態</small></div>
+          <div class="seg" data-k="lock"><button data-v="on">鎖定</button><button data-v="off">解鎖</button></div></div>
+      </section>
+
+      <section class="card wide">
+        <h2>震動提示</h2>
+        <p class="mute">選擇哪些時刻要用震動提醒你。</p>
+        <div class="set" data-cap="basic"><div><b>開始加熱時</b><small>按下開始、加熱啟動時</small></div><button class="sw" role="switch" data-k="vib.heat" aria-label="開始加熱時震動"></button></div>
+        <div class="set" data-cap="basic"><div><b>可以開始使用時</b><small>預熱完成時</small></div><button class="sw" role="switch" data-k="vib.use" aria-label="預熱完成時震動"></button></div>
+        <div class="set" data-cap="basic"><div><b>即將結束時</b><small>使用時間快到時</small></div><button class="sw" role="switch" data-k="vib.puff" aria-label="即將結束時震動"></button></div>
+        <div class="set" data-cap="basic"><div><b>手動結束時</b><small>你手動停止加熱時</small></div><button class="sw" role="switch" data-k="vib.manual" aria-label="手動結束時震動"></button></div>
+        <div class="set" data-cap="charge"><div><b>開始充電時</b><small>放回充電盒、開始充電時</small></div><button class="sw" role="switch" data-k="vib.charge" aria-label="開始充電時震動"></button></div>
+      </section>
+
+      <section class="card">
+        <h2>加熱與電池</h2>
+        <p class="mute">ILUMA i 與 ILUMA i PRIME 的進階功能。</p>
+        <div class="set" data-cap="flex"><div><b>FlexPuff</b><small>依吸的節奏自動調整使用時間</small></div><button class="sw" role="switch" data-k="fp" aria-label="FlexPuff"></button></div>
+        <div class="set" data-cap="flex"><div><b>FlexBattery</b><small>節能模式可延長電池壽命</small></div>
+          <div class="seg" data-k="fb"><button data-v="perf">效能</button><button data-v="eco">節能</button></div></div>
+        <div class="set" data-cap="flex"><div><b>暫停模式</b><small>使用中途可以暫停、稍後繼續</small></div><button class="sw" role="switch" data-k="pm" aria-label="暫停模式"></button></div>
+      </section>
+
+      <section class="card">
+        <h2>手勢與啟動</h2>
+        <p class="mute">智慧手勢只能設定，裝置不回報目前狀態。</p>
+        <div class="set" data-cap="gesture"><div><b>智慧手勢</b><small id="sgTxt">用拿起、輕敲等手勢操作</small></div>
+          <div class="seg" data-k="sg"><button data-v="on">開啟</button><button data-v="off">關閉</button></div></div>
+        <div class="set" data-cap="auto"><div><b>自動啟動</b><small>插入菸彈後自動開始加熱</small></div><button class="sw" role="switch" data-k="as" aria-label="自動啟動"></button></div>
+      </section>
+
+      <section class="card wide">
+        <h2>使用統計</h2>
+        <p class="mute">從裝置診斷資料讀出，官方 App 不會顯示這些數字。</p>
+        <div class="stats">
+          <div><span>累計抽吸次數</span><strong id="sPuff">—</strong></div>
+          <div><span>使用天數</span><strong id="sDays">—</strong></div>
+          <div><span>電池電壓</span><strong id="sVolt">—</strong></div>
+        </div>
+      </section>
+
+      <section class="card wide">
+        <details>
+          <summary>通訊紀錄</summary>
+          <p class="mute" style="font-size:14px;margin:6px 0 0">TX 是送出的指令，RX 是裝置的回應（十六進位）。回報問題時可以附上這份紀錄。</p>
+          <div class="row2" style="margin-top:10px"><button class="btn" id="cpLog">複製紀錄</button><button class="btn" id="clrLog">清除</button></div>
+          <ol class="log" id="log"></ol>
+        </details>
+      </section>
+    </div>
+  </div>
+</section>
+
+<section id="vUsb" hidden>
+  <p class="note err" style="margin-top:18px">實驗功能：IQOS 充電盒接上電腦時會被認成 USB HID 裝置（廠商 ID 0x2759），但它的 USB 指令格式沒有公開，也還沒有人破解。這一頁只能讓你送出原始資料、記錄回應，不保證任何指令有效。韌體更新請用官方工具。</p>
+  <p class="note" id="uNote" role="status"></p>
+  <div class="usb" style="margin-top:18px">
+    <section class="card">
+      <h2>USB 裝置</h2>
+      <p class="mute">用 USB 傳輸線把充電盒接上電腦，再按下方按鈕。</p>
+      <div class="row2"><button class="btn pri" id="uConn">選擇 USB 裝置</button><button class="btn" id="uClose" disabled>中斷連線</button></div>
+      <dl id="uInfo">
+        <dt>名稱</dt><dd>—</dd>
+      </dl>
+      <h2 style="margin-top:8px">回應紀錄</h2>
+      <div class="row2" style="margin-top:8px"><button class="btn" id="uCp">複製紀錄</button><button class="btn" id="uClr">清除</button></div>
+      <ol class="log" id="uLog"></ol>
+    </section>
+    <section class="card">
+      <h2>送出報告</h2>
+      <p class="mute">輸入十六進位資料，例如 00 c0 00 21 e7。</p>
+      <div class="field"><label for="uPre">快速填入</label>
+        <select id="uPre">
+          <option value="">選擇範例…</option>
+          <option value="00 c0 00 21 e7">藍牙指令：讀取電池電壓</option>
+          <option value="00 c0 02 23 c3">藍牙指令：讀取亮度</option>
+          <option value="00 c0 00 00 00 00 00">藍牙指令：讀取本體韌體版本</option>
+          <option value="00 c0 00 03 09">藍牙指令：讀取產品編號</option>
+        </select>
+      </div>
+      <div class="field"><label for="uId">報告 ID（0–255）</label><input type="number" id="uId" min="0" max="255" value="0"></div>
+      <div class="field"><label for="uHex">資料（十六進位）</label><textarea id="uHex" spellcheck="false">00 c0 00 21 e7</textarea></div>
+      <label class="chk"><input type="checkbox" id="uPad" checked>補零到報告長度</label>
+      <div class="row2">
+        <button class="btn pri" id="uOut" disabled>送出輸出報告</button>
+        <button class="btn" id="uFeatOut" disabled>送出功能報告</button>
+        <button class="btn" id="uFeatIn" disabled>讀取功能報告</button>
+      </div>
+    </section>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>本工具為第三方非官方專案，與 Philip Morris International 無任何關係；IQOS、ILUMA 為其商標。僅供已成年的裝置擁有者管理自己的裝置設定，使用風險自負。</p>
+    <p>藍牙協定參考開源逆向工程專案 <a href="https://github.com/V-VX/iqos">V-VX/iqos</a>（GPL-3.0），本網頁同樣以 GPL-3.0 釋出。需使用電腦或 Android 上的 Chrome / Edge；iPhone 可用支援 Web Bluetooth 的 Bluefy 瀏覽器。</p>
+  </div>
+</footer>
+
+<script>
+{
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+const hex = a => [...a].map(b => b.toString(16).padStart(2, '0')).join(' ');
+const cat = (a, b) => { const r = new Uint8Array(a.length + b.length); r.set(a); r.set(b, a.length); return r; };
+const eq = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+const Z = n => Array(n).fill(0);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+/* ---------- 協定常數（移植自 V-VX/iqos，GPL-3.0） ---------- */
+const SVC = 'daebb240-b041-11e4-9e45-0002a5d5c51b';
+const BAT = 'f8a54120-b041-11e4-9be7-0002a5d5c51b';
+const SCP = 'e16c6e20-b041-11e4-a4c3-0002a5d5c51b';
+const C = {
+  bright: [0,0xC0,2,0x23,0xC3],
+  brightSet: {
+    high: [[0,0xC0,0x46,0x23,0x64,0,0,0,0x4F],[0,0xC0,2,0x23,0xC3],[0,0xC9,0x44,0x24,0x64,0,0,0,0x34]],
+    low:  [[0,0xC0,0x46,0x23,0x1E,0,0,0,0xE1],[0,0xC0,2,0x23,0xC3],[0,0xC9,0x44,0x24,0x1E,0,0,0,0x9A]]
+  },
+  vib: [0,0xC9,0,0x23,0xE9],
+  chg: [0,0xC9,7,4,4,0,0,0,8],
+  buzzOn: [0,0xC0,0x45,0x22,1,0x1E,0,0,0xC3],
+  buzzOff: [0,0xC0,0x45,0x22,0,0x1E,0,0,0xD5],
+  fp: [0,0xD2,5,0x22,3,0,0,0,0x17],
+  fpSet: v => [0,0xD2,0x45,0x22,3,v ? 1 : 0,0,0,0x0A],
+  fb: [0,0xC9,0,0x25,0xFB],
+  fbSet: eco => eco ? [0,0xC9,0x44,0x25,1,0,0,0,0x4D] : [0,0xC9,0x44,0x25,0,0,0,0,0x5B],
+  pm: [0,0xC9,7,0x24,2,0,0,0,0x18],
+  pmSet: v => v ? [0,0xC9,0x47,0x24,2,1,0,0,0x05] : [0,0xC9,0x47,0x24,2,0,0,0,0x6E],
+  sgSet: v => v ? [0,0xC9,0x47,0x24,4,1,0,0,0x3C] : [0,0xC9,0x47,0x24,4,0,0,0,0x57],
+  as: [0,0xC9,7,0x24,1,0,0,0,0x22],
+  asSet: v => v ? [0,0xC9,0x47,0x24,1,1,0,0,0x3F] : [0,0xC9,0x47,0x24,1,0,0,0,0x54],
+  lock: [[0,0xC9,0x44,4,2,0xFF,0,0,0x5A],[0,0xC9,0,4,0x1C],[0,0xC0,1,0,0xF6]],
+  unlock: [[0,0xC9,0x44,4,0,0,0,0,0x5D],[0,0xC9,0,4,0x1C],[0,0xC0,1,0,0xF6]],
+  tel: [0,0xC9,0x10,2,1,1,0x75,0xD6],
+  ts: [0,0xC0,0x10,2,0,4,0x38,0xEF],
+  volt: [0,0xC0,0,0x21,0xE7],
+  fwS: [0,0xC0,0,0,0,0,0], fwH: [0,0xC9,0,0,0,0,0],
+  pnS: [0,0xC0,0,3,9], pnH: [0,0xC9,0,3,9]
+};
+const CHG_TAIL = [[0,0xC9,0x47,4,0,0xFF,0xFF,0,0xDA],[0,0xC9,7,4,4,0,0,0,8],[0,0xC9,7,4,5,0,0,0,0x1E]];
+const CHG_ON = [[1,0xC9,0x4F,4,0x5B,4,0,0xFF,0xFF,0xFF,...Z(10)],[...Z(9),0x06],[1,0xC9,0x4F,4,0x72,5,0,0xFF,0xFF,0xFF,...Z(10)],[...Z(9),0x72],...CHG_TAIL];
+const CHG_OFF = [[1,0xC9,0x4F,4,0x64,4,0,0xFF,0xFF,0xFF,9,...Z(9)],[...Z(9),0x0C],[1,0xC9,0x4F,4,0x4D,5,0,0xFF,0xFF,0xFF,9,...Z(9)],[...Z(9),0x78],...CHG_TAIL];
+const CHG_ON_R = [0,8,0x8B,4,4,...Z(13),0x56];
+const CHG_OFF_R = [0,8,0x8B,4,4,0,0,0,0,9,...Z(8),0xEE];
+const M = (a, b, c) => f => f.length > 4 && f[2] === a && f[3] === b && (c === undefined || f[4] === c);
+
+function vibCmd(v) {
+  let r = 0, c = 0x77;
+  if (v.heat) { r |= 0x0100; c ^= 0x15; }
+  if (v.use) { r |= 0x1000; c ^= 0x57; }
+  if (v.puff) { r |= 0x0001; c ^= 0x07; }
+  if (v.manual) { r |= 0x0010; c ^= 0x70; }
+  return [0,0xC9,0x44,0x23,0x10,0,r >> 8,r & 0xFF,c];
+}
+function vibCmds(v, cp) {
+  const out = [vibCmd(v)];
+  if (cp.charge && (v.charge || v.heat || v.use || v.puff || v.manual)) out.push(...(v.charge ? CHG_ON : CHG_OFF));
+  return out;
+}
+
+const NAMES = {IlumaOne:'ILUMA ONE',Iluma:'ILUMA',IlumaPrime:'ILUMA PRIME',IlumaIOne:'ILUMA i ONE',IlumaI:'ILUMA i',IlumaIPrime:'ILUMA i PRIME'};
+function detect(n) {
+  n = (n || '').trim().toUpperCase();
+  if (n.includes('ILUMA I PRIME')) return 'IlumaIPrime';
+  if (n.includes('ILUMA I ONE')) return 'IlumaIOne';
+  if (n.includes('ILUMA I')) return 'IlumaI';
+  if (n.includes('ILUMA PRIME')) return 'IlumaPrime';
+  if (n.includes('ILUMA ONE')) return 'IlumaOne';
+  if (n.includes('ILUMA')) return 'Iluma';
+  return 'Unknown';
+}
+function caps(m) {
+  const iFam = ['IlumaIOne','IlumaI','IlumaIPrime'].includes(m);
+  const holder = ['Iluma','IlumaPrime','IlumaI','IlumaIPrime'].includes(m);
+  return { basic: m in NAMES, flex: m === 'IlumaI' || m === 'IlumaIPrime', gesture: m === 'Iluma' || m === 'IlumaPrime' || iFam, auto: iFam, charge: holder, holder };
+}
+
+/* ---------- 通訊紀錄 ---------- */
+const LOG = [];
+function log(dir, bytes, extra) {
+  const t = new Date().toLocaleTimeString('zh-TW', {hour12: false});
+  LOG.push({cls: dir === 'TX' ? 'tx' : dir === 'RX' ? 'rx' : '', text: `${t}  ${dir.padEnd(3)} ${bytes ? hex(bytes) : ''}${extra ? '  ' + extra : ''}`});
+  if (LOG.length > 300) LOG.shift();
+  const ol = $('#log');
+  ol.replaceChildren(...LOG.slice(-150).map(e => { const li = document.createElement('li'); li.className = e.cls; li.textContent = e.text; return li; }));
+  ol.scrollTop = ol.scrollHeight;
+}
+
+/* ---------- 連線層 ---------- */
+class Link {
+  constructor() { this.q = Promise.resolve(); this.w = []; this.part = null; }
+  run(fn) { const p = this.q.then(fn); this.q = p.catch(() => {}); return p; }
+  rx(f) {
+    /* 首位元組 0x01 表示後面還有分段（依寫入指令的分段方式推測），接續段去掉首位元組後串接 */
+    const more = f[0] === 1 && f.length >= 20;
+    if (this.part) { clearTimeout(this.pt); f = cat(this.part, f.slice(1)); this.part = null; }
+    if (more) {
+      this.part = f;
+      this.pt = setTimeout(() => { const p = this.part; this.part = null; if (p) this.deliver(p); }, 400);
+      return;
+    }
+    this.deliver(f);
+  }
+  deliver(f) {
+    log('RX', f);
+    const i = this.w.findIndex(w => w.m(f));
+    if (i >= 0) { const w = this.w.splice(i, 1)[0]; clearTimeout(w.t); w.ok(f); }
+  }
+  async send(c) { log('TX', c); await this.write(Uint8Array.from(c)); }
+  async sendAll(list) { for (const c of list) { await this.send(c); await sleep(60); } }
+  request(c, m, ms = 2500) {
+    return new Promise((ok, no) => {
+      const w = {m, ok};
+      const drop = () => { this.w = this.w.filter(x => x !== w); };
+      w.t = setTimeout(() => { drop(); no(new Error('裝置沒有回應')); }, ms);
+      this.w.push(w);
+      this.send(c).catch(e => { clearTimeout(w.t); drop(); no(e); });
+    });
+  }
+}
+
+class BleLink extends Link {
+  async open() {
+    this.dev = await navigator.bluetooth.requestDevice({
+      filters: [{services: [SVC]}, {namePrefix: 'IQOS'}],
+      optionalServices: [SVC, 'device_information']
+    });
+    this.dev.addEventListener('gattserverdisconnected', () => dropped(this));
+    this.gatt = await this.dev.gatt.connect();
+    const svc = await this.gatt.getPrimaryService(SVC);
+    this.bat = await svc.getCharacteristic(BAT).catch(() => null);
+    this.scp = await svc.getCharacteristic(SCP).catch(() => null);
+    if (!this.scp) {
+      for (const s of await this.gatt.getPrimaryServices()) {
+        try { this.scp = await s.getCharacteristic(SCP); break; } catch (e) {}
+      }
+    }
+    if (!this.scp) throw new Error('找不到控制用的特徵值，這台裝置可能不是 ILUMA 系列');
+    this.scp.addEventListener('characteristicvaluechanged', e => this.rx(bytesOf(e.target.value)));
+    await this.scp.startNotifications();
+    if (this.bat) {
+      try {
+        this.bat.addEventListener('characteristicvaluechanged', e => batFrame(bytesOf(e.target.value)));
+        await this.bat.startNotifications();
+      } catch (e) {}
+    }
+  }
+  async write(b) {
+    if (this.scp.writeValueWithResponse) await this.scp.writeValueWithResponse(b);
+    else await this.scp.writeValue(b);
+  }
+  async readBattery() { if (!this.bat) throw new Error('沒有電量特徵值'); return bytesOf(await this.bat.readValue()); }
+  async info() {
+    const out = {};
+    try {
+      const s = await this.gatt.getPrimaryService('device_information');
+      for (const [k, u] of [['model', 'model_number_string'], ['sw', 'software_revision_string'], ['mfr', 'manufacturer_name_string']]) {
+        try { out[k] = new TextDecoder().decode(await (await s.getCharacteristic(u)).readValue()).replace(/\0/g, '').trim(); } catch (e) {}
+      }
+    } catch (e) {}
+    return out;
+  }
+  close() { try { this.dev.gatt.disconnect(); } catch (e) {} }
+}
+const bytesOf = v => new Uint8Array(v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength));
+
+class DemoLink extends Link {
+  constructor() {
+    super();
+    this.s = {bright: 0x64, heat: 1, use: 1, puff: 1, manual: 0, charge: 1, fp: 1, fb: 0, pm: 0, as: 1, puffs: 4821, days: 212, mv: 4012, bat: 82};
+  }
+  async write(b) {
+    const s = this.s, h = hex(b).replace(/ /g, ''), reply = f => setTimeout(() => this.rx(Uint8Array.from(f)), 40 + Math.random() * 60);
+    const ascii = t => [...t].map(c => c.charCodeAt(0));
+    if (h === '00c00223c3') reply([0,0xC0,0x86,0x23,s.bright,0,0,0,0]);
+    else if (h.startsWith('00c04623')) s.bright = b[4];
+    else if (h === '00c90023e9') reply([0,8,0x84,0x23,0x10,0,(s.heat ? 1 : 0) | (s.use ? 0x10 : 0),(s.puff ? 1 : 0) | (s.manual ? 0x10 : 0),0]);
+    else if (h.startsWith('00c94423')) { s.heat = b[6] & 1; s.use = b[6] & 0x10; s.puff = b[7] & 1; s.manual = b[7] & 0x10; }
+    else if (h === '00c907040400000008') reply(s.charge ? CHG_ON_R : CHG_OFF_R);
+    else if (h.startsWith('01c94f04')) s.charge = b[10] === 0;
+    else if (h.startsWith('00d2052203')) reply([0,0x90,0x85,0x22,3,s.fp,0,0,0]);
+    else if (h.startsWith('00d2452203')) s.fp = b[5];
+    else if (h === '00c90025fb') reply([0,8,0x84,0x25,s.fb,0,0,0,0]);
+    else if (h.startsWith('00c94425')) s.fb = b[4];
+    else if (h.startsWith('00c9072402')) reply([0,8,0x87,0x24,2,s.pm,0,0,0]);
+    else if (h.startsWith('00c9472402')) s.pm = b[5];
+    else if (h.startsWith('00c9072401')) reply([0,8,0x87,0x24,1,s.as,0,0,0]);
+    else if (h.startsWith('00c9472401')) s.as = b[5];
+    else if (h.startsWith('00c9100201')) reply([0,8,0x90,0x22,1,1, 0,0,0,0,s.puffs & 255,s.puffs >> 8,0,0x8E, 0,0,0,0,s.days & 255,s.days >> 8,0,0x17, ...Z(7),0x20, ...Z(7),0x21]);
+    else if (h.startsWith('00c0100200')) reply([0,8,0x80,2,s.days & 255,s.days >> 8,0,0]);
+    else if (h === '00c00021e7') reply([0,8,0x88,0x21,0,s.mv & 255,s.mv >> 8,0,0]);
+    else if (h === '00c000000000' + '00') reply([0,0xC0,0x88,0,0,0,2,5,7,24]);
+    else if (h === '00c900000000' + '00') reply([0,8,0x88,0,0,0,1,2,3,25]);
+    else if (h === '00c0000309') reply([0,0xC0,0x88,3,...ascii('DEMO-S01'),0]);
+    else if (h === '00c9000309') reply([0,8,0x88,3,...ascii('DEMO-H01')]);
+  }
+  async readBattery() { return Uint8Array.from([0,0,this.s.bat,0,0,0,1]); }
+  async info() { return {model: 'DEMO', sw: '示範', mfr: '模擬裝置'}; }
+  close() {}
+}
+
+/* ---------- 狀態 ---------- */
+const fresh = () => ({link: null, mode: 'none', name: '', pick: $('#mPick').value, info: {}, bat: null, volt: null, fwS: null, fwH: null, pnS: null, pnH: null,
+  bright: null, vib: {heat: null, use: null, puff: null, manual: null, charge: null}, fp: null, fb: null, pm: null, as: null, sg: null, lock: null, puffs: null, days: null, buzz: false, busy: false});
+let S = fresh();
+const model = () => S.pick || detect(S.name);
+
+function note(t, err) { const n = $('#note'); n.textContent = t || ''; n.classList.toggle('err', !!err); }
+function batFrame(f) { if (f.length >= 3) { S.bat = f[2]; log('BAT', f, `電量 ${f[2]}%`); render(); } }
+function fw(f) { return f.length >= 10 ? `v${f[6]}.${f[7]}.${f[8]}.${f[9]}` : null; }
+function pn(f, holder) {
+  const p = holder ? f.slice(4) : f.slice(4, f.length - 1);
+  return [...p].map(b => b > 31 && b < 127 ? String.fromCharCode(b) : '').join('').trim() || null;
+}
+function diag(f) {
+  if (f[2] === 0x90 && f[3] === 0x22 && (f[4] | f[5] << 8) === 0x0101) {
+    const n = (f[3] - 2) >> 3;
+    for (let i = 0; i < n; i++) {
+      const o = 6 + i * 8;
+      if (o + 8 > f.length) break;
+      const v = f[o + 4] | f[o + 5] << 8;
+      if (f[o + 7] === 0x8E) S.puffs = v;
+      if (f[o + 7] === 0x17) S.days = v;
+    }
+  } else if (f[2] === 0x80 && f[3] === 2) S.days = f[4] | f[5] << 8;
+  else if (f[2] === 0x88 && f[3] === 0x21 && f.length >= 7) S.volt = (f[5] | f[6] << 8) / 1000;
+}
+
+async function readAll() {
+  const L = S.link, cp = caps(model());
+  if (!L) return;
+  const steps = [
+    ['電量', async () => batFrame(await L.readBattery())],
+    cp.basic && ['亮度', async () => { const f = await L.request(C.bright, M(0x86, 0x23)); S.bright = f[4] === 0x64 ? 'high' : f[4] === 0x1E ? 'low' : null; }],
+    cp.basic && ['震動提示', async () => {
+      if (cp.charge) { const f = await L.request(C.chg, M(0x8B, 4)); S.vib.charge = eq([...f], CHG_ON_R) ? true : eq([...f], CHG_OFF_R) ? false : f[8] === 1; }
+      const f = await L.request(C.vib, M(0x84, 0x23));
+      Object.assign(S.vib, {heat: !!(f[6] & 1), use: !!(f[6] & 0x10), puff: !!(f[7] & 1), manual: !!(f[7] & 0x10)});
+    }],
+    cp.flex && ['FlexPuff', async () => { S.fp = (await L.request(C.fp, M(0x85, 0x22, 3)))[5] === 1; }],
+    cp.flex && ['FlexBattery', async () => {
+      S.fb = (await L.request(C.fb, M(0x84, 0x25)))[4] === 1 ? 'eco' : 'perf';
+      S.pm = (await L.request(C.pm, M(0x87, 0x24, 2)))[5] === 1;
+    }],
+    cp.auto && ['自動啟動', async () => { S.as = (await L.request(C.as, M(0x87, 0x24, 1)))[5] === 1; }],
+    ['韌體版本', async () => {
+      S.fwS = fw(await L.request(C.fwS, x => x[1] === 0xC0 && M(0x88, 0)(x)));
+      if (cp.holder) S.fwH = fw(await L.request(C.fwH, x => x[1] === 8 && M(0x88, 0)(x)));
+    }],
+    ['產品編號', async () => {
+      S.pnS = pn(await L.request(C.pnS, x => x[1] === 0xC0 && M(0x88, 3)(x)), false);
+      if (cp.holder) S.pnH = pn(await L.request(C.pnH, x => x[1] === 8 && M(0x88, 3)(x)), true);
+    }],
+    ['使用統計', async () => {
+      const any = x => x.length > 4 && ((x[2] === 0x90 && x[3] === 0x22) || (x[2] === 0x80 && x[3] === 2) || (x[2] === 0x88 && x[3] === 0x21));
+      let got = 0;
+      for (const c of [C.tel, C.ts, C.tel, C.volt]) { try { diag(await L.request(c, any)); got++; } catch (e) {} }
+      if (!got) throw new Error('裝置沒有回應');
+    }]
+  ].filter(Boolean);
+  const fails = [];
+  S.busy = true; render();
+  for (const [n, fn] of steps) {
+    if (S.link !== L) return;
+    try { await L.run(fn); } catch (e) { fails.push(n); log('ERR', null, `${n}：${e.message}`); }
+    render();
+  }
+  S.busy = false; render();
+  if (fails.length) note(`部分項目讀取失敗：${fails.join('、')}。可以按「重新讀取」再試，或打開通訊紀錄查看。`, true);
+  else if (S.mode === 'ble') note('已讀取裝置設定。');
+}
+
+async function act(label, fn, undo) {
+  if (!S.link) { note('請先連接裝置。', true); return; }
+  S.busy = true; render();
+  try { await S.link.run(fn); note(`${label}：已送出。`); }
+  catch (e) { if (undo) undo(); note(`${label}失敗：${e.message}`, true); }
+  finally { S.busy = false; render(); }
+}
+
+/* ---------- 畫面 ---------- */
+const show = v => v == null ? '—' : v;
+function render() {
+  const m = model(), cp = caps(m), on = !!S.link, demo = S.mode === 'demo';
+  $('#chip').dataset.s = S.mode;
+  $('#chipT').textContent = demo ? '示範模式（模擬裝置）' : S.mode === 'ble' ? '已連線' : '未連線';
+  $('#conn').textContent = S.mode === 'ble' ? '中斷連線' : '連接 IQOS';
+  const p = S.bat, ok = typeof p === 'number' && p >= 0 && p <= 100;
+  $('#bPct').textContent = ok ? p + '%' : '—';
+  $('#bTxt').textContent = ok ? (p < 20 ? '電量偏低' : '電量') : '電量未知';
+  const h = ok ? 126 * p / 100 : 0;
+  $('#bFill').setAttribute('y', 124 + 126 - h);
+  $('#bFill').setAttribute('height', h);
+  $('#iName').textContent = show(S.name || null);
+  $('#iModel').textContent = m in NAMES ? NAMES[m] + (S.pick ? '（手動選擇）' : '') : (on ? '無法辨識，請手動選擇' : '—');
+  const vt = S.volt == null ? null : S.volt.toFixed(3) + ' V';
+  $('#iVolt').textContent = show(vt);
+  $('#sVolt').textContent = show(vt);
+  $('#iFwS').textContent = show(S.fwS);
+  $('#iFwH').textContent = cp.holder ? show(S.fwH) : '無充電盒';
+  $('#iPn').textContent = show([S.pnS, S.pnH].filter(Boolean).join(' / ') || null);
+  $('#iMn').textContent = show([S.info.mfr, S.info.model, S.info.sw].filter(Boolean).join(' · ') || null);
+  $('#sPuff').textContent = show(S.puffs == null ? null : S.puffs.toLocaleString('zh-TW'));
+  $('#sDays').textContent = show(S.days == null ? null : S.days + ' 天');
+  $('#fig').classList.toggle('buzz', S.buzz);
+  $('#sLed').setAttribute('fill', S.buzz ? getComputedStyle(document.body).getPropertyValue('--acc') || '#e8462a' : '#77736c');
+  $('#find').textContent = S.buzz ? '停止震動' : '尋找裝置（震動）';
+  $('#find').disabled = !on || !cp.basic;
+  $('#reload').disabled = !on || S.busy;
+  $('#lockTxt').textContent = S.lock == null ? '裝置不回報目前狀態' : S.lock ? '上次送出：鎖定' : '上次送出：解鎖';
+  $('#sgTxt').textContent = S.sg == null ? '用拿起、輕敲等手勢操作' : S.sg ? '上次送出：開啟' : '上次送出：關閉';
+  for (const row of $$('.set[data-cap]')) {
+    const can = on && cp[row.dataset.cap];
+    row.classList.toggle('na', on && !cp[row.dataset.cap]);
+    for (const b of row.querySelectorAll('button')) b.disabled = !can || S.busy;
+  }
+  for (const b of $$('.sw')) {
+    const v = b.dataset.k.startsWith('vib.') ? S.vib[b.dataset.k.slice(4)] : S[b.dataset.k];
+    b.setAttribute('aria-checked', v == null ? 'mixed' : String(!!v));
+  }
+  for (const g of $$('.seg')) {
+    const v = {bright: S.bright, fb: S.fb, lock: S.lock == null ? null : S.lock ? 'on' : 'off', sg: S.sg == null ? null : S.sg ? 'on' : 'off'}[g.dataset.k];
+    for (const b of g.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.v === v));
+  }
+}
+
+/* ---------- 連線流程 ---------- */
+function dropped(L) {
+  if (S.link !== L) return;
+  clearTimeout(buzzT);
+  const pick = S.pick; S = fresh(); S.pick = pick;
+  note('裝置已中斷連線。', true); log('---', null, '中斷連線'); render();
+}
+async function startDemo() {
+  S = fresh(); S.link = new DemoLink(); S.mode = 'demo'; S.name = 'IQOS ILUMA i（示範）';
+  S.info = await S.link.info();
+  note('目前是示範模式，資料是模擬的。按右上角「連接 IQOS」連接你的裝置。');
+  render(); await readAll();
+}
+async function connectBle() {
+  if (!navigator.bluetooth) {
+    note('這個瀏覽器不支援 Web Bluetooth。請用電腦或 Android 上的 Chrome / Edge 開啟；iPhone 請用 Bluefy 瀏覽器。', true);
+    return;
+  }
+  const L = new BleLink();
+  try {
+    note('請在跳出的視窗中選擇你的 IQOS…');
+    await L.open();
+  } catch (e) {
+    L.close();
+    if (e.name === 'NotFoundError') note('沒有選擇裝置。請確認 IQOS 已開機、靠近電腦，且沒有被手機 App 連著。', true);
+    else if (e.name === 'SecurityError' || e.name === 'NotAllowedError') note('瀏覽器不允許這個頁面使用藍牙。如果頁面是嵌在其他網站或預覽視窗裡，請改用獨立網址（HTTPS 或 localhost）開啟。', true);
+    else note('連線失敗：' + e.message, true);
+    return;
+  }
+  const pick = S.pick; S = fresh(); S.pick = pick;
+  S.link = L; S.mode = 'ble'; S.name = L.dev.name || 'IQOS';
+  log('---', null, `已連線：${S.name}`);
+  S.info = await L.info();
+  note('已連線，正在讀取設定…');
+  render();
+  if (!(model() in NAMES)) note('無法從名稱辨識機型，請在左側「機型」選單手動選擇，再按「重新讀取」。', true);
+  else await readAll();
+}
+
+$('#conn').addEventListener('click', () => {
+  if (S.mode === 'ble') { const L = S.link; L.close(); dropped(L); startDemo(); }
+  else connectBle();
+});
+$('#reload').addEventListener('click', () => readAll());
+$('#mPick').addEventListener('change', e => { S.pick = e.target.value; render(); if (S.link && model() in NAMES) readAll(); });
+
+let buzzT;
+$('#find').addEventListener('click', () => {
+  const start = !S.buzz;
+  clearTimeout(buzzT);
+  S.buzz = start; render();
+  act(start ? '開始震動' : '停止震動', () => S.link.send(start ? C.buzzOn : C.buzzOff), () => { S.buzz = !start; });
+  if (start) buzzT = setTimeout(() => { if (S.buzz) { S.buzz = false; render(); S.link && act('停止震動', () => S.link.send(C.buzzOff)); } }, 15000);
+});
+
+for (const b of $$('.sw')) b.addEventListener('click', () => {
+  const k = b.dataset.k, cp = caps(model());
+  if (k.startsWith('vib.')) {
+    const key = k.slice(4), old = {...S.vib};
+    S.vib[key] = !S.vib[key]; render();
+    act('震動提示', async () => {
+      if (cp.charge && S.vib.charge == null) {
+        const f = await S.link.request(C.chg, M(0x8B, 4));
+        S.vib.charge = eq([...f], CHG_ON_R) ? true : eq([...f], CHG_OFF_R) ? false : f[8] === 1;
+      }
+      const v = {...S.vib};
+      for (const x of ['heat', 'use', 'puff', 'manual']) v[x] = !!v[x];
+      await S.link.sendAll(vibCmds(v, cp));
+    }, () => { S.vib = old; });
+    return;
+  }
+  const old = S[k], nv = !old;
+  S[k] = nv; render();
+  const cmd = {fp: [C.fpSet(nv)], pm: [C.pmSet(nv), C.pm], as: [C.asSet(nv)]}[k];
+  act({fp: 'FlexPuff', pm: '暫停模式', as: '自動啟動'}[k], () => S.link.sendAll(cmd), () => { S[k] = old; });
+});
+
+for (const g of $$('.seg')) for (const b of g.querySelectorAll('button')) b.addEventListener('click', () => {
+  const k = g.dataset.k, v = b.dataset.v;
+  if (k === 'bright') { const old = S.bright; S.bright = v; render(); act('亮度', () => S.link.sendAll(C.brightSet[v]), () => { S.bright = old; }); }
+  if (k === 'fb') { const old = S.fb; S.fb = v; render(); act('FlexBattery', () => S.link.sendAll([C.fbSet(v === 'eco'), C.fb]), () => { S.fb = old; }); }
+  if (k === 'lock') { const old = S.lock; S.lock = v === 'on'; render(); act(v === 'on' ? '鎖定' : '解鎖', () => S.link.sendAll(v === 'on' ? C.lock : C.unlock), () => { S.lock = old; }); }
+  if (k === 'sg') { const old = S.sg; S.sg = v === 'on'; render(); act('智慧手勢', () => S.link.sendAll([C.sgSet(v === 'on')]), () => { S.sg = old; }); }
+});
+
+async function copyText(t, btn) {
+  try { await navigator.clipboard.writeText(t); btn.textContent = '已複製'; }
+  catch (e) { btn.textContent = '無法複製'; }
+  setTimeout(() => { btn.textContent = '複製紀錄'; }, 1500);
+}
+$('#cpLog').addEventListener('click', e => copyText(LOG.map(x => x.text).join('\n'), e.currentTarget));
+$('#clrLog').addEventListener('click', () => { LOG.length = 0; $('#log').replaceChildren(); });
+
+/* 電量每分鐘更新一次 */
+setInterval(() => { const L = S.link; if (L && S.mode === 'ble' && !S.busy) L.run(async () => batFrame(await L.readBattery())).catch(() => {}); }, 60000);
+
+/* ---------- USB 實驗室（WebHID） ---------- */
+const U = {dev: null, log: []};
+function unote(t, err) { const n = $('#uNote'); n.textContent = t || ''; n.classList.toggle('err', !!err); }
+function ulog(dir, id, bytes, extra) {
+  const t = new Date().toLocaleTimeString('zh-TW', {hour12: false});
+  U.log.push({cls: dir === 'OUT' || dir === 'FO' ? 'tx' : 'rx', text: `${t}  ${dir.padEnd(3)} #${id}  ${bytes ? hex(bytes) : ''}${extra ? '  ' + extra : ''}`});
+  if (U.log.length > 400) U.log.shift();
+  const ol = $('#uLog');
+  ol.replaceChildren(...U.log.slice(-200).map(e => { const li = document.createElement('li'); li.className = e.cls; li.textContent = e.text; return li; }));
+  ol.scrollTop = ol.scrollHeight;
+}
+const repLen = r => Math.ceil((r.items || []).reduce((s, i) => s + i.reportSize * i.reportCount, 0) / 8);
+function reports(kind) {
+  const out = [];
+  for (const c of U.dev?.collections || []) for (const r of c[kind] || []) out.push({id: r.reportId, len: repLen(r)});
+  return out;
+}
+function urender() {
+  const d = U.dev, dl = $('#uInfo');
+  const rows = d ? [
+    ['名稱', d.productName || '（未提供）'],
+    ['VID:PID', `0x${d.vendorId.toString(16).padStart(4, '0')} : 0x${d.productId.toString(16).padStart(4, '0')}`],
+    ['輸入報告', reports('inputReports').map(r => `#${r.id}（${r.len} 位元組）`).join('、') || '無'],
+    ['輸出報告', reports('outputReports').map(r => `#${r.id}（${r.len} 位元組）`).join('、') || '無'],
+    ['功能報告', reports('featureReports').map(r => `#${r.id}（${r.len} 位元組）`).join('、') || '無']
+  ] : [['名稱', '—']];
+  dl.replaceChildren(...rows.flatMap(([a, b]) => { const dt = document.createElement('dt'), dd = document.createElement('dd'); dt.textContent = a; dd.textContent = b; return [dt, dd]; }));
+  for (const id of ['#uOut', '#uFeatOut', '#uFeatIn', '#uClose']) $(id).disabled = !d;
+}
+function parseHex() {
+  const s = $('#uHex').value.replace(/0x/gi, '').replace(/[^0-9a-f]/gi, '');
+  if (s.length % 2) throw new Error('十六進位位數必須是偶數');
+  return Uint8Array.from(s.match(/../g) || [], x => parseInt(x, 16));
+}
+function padTo(data, kind, id) {
+  const r = reports(kind).find(x => x.id === id);
+  if (!$('#uPad').checked || !r || r.len <= data.length) return data;
+  const out = new Uint8Array(r.len); out.set(data); return out;
+}
+$('#uConn').addEventListener('click', async () => {
+  if (!navigator.hid) { unote('這個瀏覽器不支援 WebHID，請用電腦上的 Chrome 或 Edge。手機瀏覽器不支援。', true); return; }
+  try {
+    const [d] = await navigator.hid.requestDevice({filters: [{vendorId: 0x2759}]});
+    if (!d) { unote('沒有選擇裝置。若清單是空的，代表瀏覽器沒有偵測到 IQOS 的 USB HID 介面。', true); return; }
+    if (!d.opened) await d.open();
+    U.dev = d;
+    d.addEventListener('inputreport', e => ulog('IN', e.reportId, bytesOf(e.data)));
+    const first = reports('outputReports')[0];
+    if (first) $('#uId').value = first.id;
+    unote('已連接 USB 裝置。裝置主動送來的資料會顯示在回應紀錄。');
+    ulog('---', '-', null, `已連接 ${d.productName || ''}`);
+  } catch (e) {
+    if (e.name === 'SecurityError' || e.name === 'NotAllowedError') unote('瀏覽器不允許這個頁面使用 USB。請改用獨立網址（HTTPS 或 localhost）開啟。', true);
+    else unote('連線失敗：' + e.message, true);
+  }
+  urender();
+});
+$('#uClose').addEventListener('click', async () => { try { await U.dev?.close(); } catch (e) {} U.dev = null; unote('已中斷 USB 連線。'); urender(); });
+navigator.hid?.addEventListener('disconnect', e => { if (e.device === U.dev) { U.dev = null; unote('USB 裝置已拔除。', true); urender(); } });
+$('#uPre').addEventListener('change', e => { if (e.target.value) $('#uHex').value = e.target.value; });
+async function usend(kind) {
+  try {
+    const id = Math.max(0, Math.min(255, parseInt($('#uId').value, 10) || 0));
+    if (kind === 'in') {
+      const v = bytesOf(await U.dev.receiveFeatureReport(id));
+      ulog('FI', id, v);
+      return;
+    }
+    const data = padTo(parseHex(), kind === 'out' ? 'outputReports' : 'featureReports', id);
+    if (kind === 'out') { ulog('OUT', id, data); await U.dev.sendReport(id, data); }
+    else { ulog('FO', id, data); await U.dev.sendFeatureReport(id, data); }
+    unote('已送出。');
+  } catch (e) { unote('失敗：' + e.message, true); ulog('ERR', '-', null, e.message); }
+}
+$('#uOut').addEventListener('click', () => usend('out'));
+$('#uFeatOut').addEventListener('click', () => usend('feat'));
+$('#uFeatIn').addEventListener('click', () => usend('in'));
+$('#uCp').addEventListener('click', e => copyText(U.log.map(x => x.text).join('\n'), e.currentTarget));
+$('#uClr').addEventListener('click', () => { U.log.length = 0; $('#uLog').replaceChildren(); });
+
+/* ---------- 分頁 ---------- */
+function route() {
+  const usb = location.hash === '#usb';
+  $('#vBt').hidden = usb; $('#vUsb').hidden = !usb;
+  if (usb) { $('#tBt').removeAttribute('aria-current'); $('#tUsb').setAttribute('aria-current', 'page'); }
+  else { $('#tUsb').removeAttribute('aria-current'); $('#tBt').setAttribute('aria-current', 'page'); }
+  $('#conn').hidden = usb; $('#chip').hidden = usb;
+}
+addEventListener('hashchange', route);
+route();
+urender();
+startDemo();
+}
+</script>
+</body>
+</html>
