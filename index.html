@@ -314,7 +314,7 @@ footer a{color:inherit}
 
 <footer>
   <div class="wrap">
-    <p id="ver">版本 7（2026-12-08）· 含 USB 診斷</p>
+    <p id="ver">版本 8（2026-12-08）· USB 診斷加入逾時與完整紀錄</p>
     <p>本工具為第三方非官方專案，與 Philip Morris International 無任何關係；IQOS、ILUMA 為其商標。僅供已成年的裝置擁有者管理自己的裝置設定，使用風險自負。</p>
     <p>藍牙協定參考開源逆向工程專案 <a href="https://github.com/V-VX/iqos">V-VX/iqos</a>（GPL-3.0），本網頁同樣以 GPL-3.0 釋出。需使用電腦或 Android 上的 Chrome / Edge；iPhone 可用支援 Web Bluetooth 的 Bluefy 瀏覽器。</p>
   </div>
@@ -1022,9 +1022,13 @@ async function hidCollect(d, ms) {
   d.addEventListener('inputreport', f); await sleep(ms); d.removeEventListener('inputreport', f);
   return got;
 }
-async function hidSendWay(d, w, scp) {
+async function hidSendWay(d, w, scp, ms = 2000) {
   const a = w.fr(scp), out = new Uint8Array(Math.max(w.len || 0, a.length));
-  out.set(a); await d.sendReport(w.id, out);
+  out.set(a);
+  let t;
+  const timeout = new Promise((_, no) => { t = setTimeout(() => no(Object.assign(new Error('送出逾時（機子沒有接收這筆資料）'), {name: 'Timeout'})), ms); });
+  try { await Promise.race([d.sendReport(w.id, out), timeout]); } finally { clearTimeout(t); }
+  return out;
 }
 function dRecognize(b, a, c) {
   const i = findScp(b, a, c);
@@ -1036,7 +1040,7 @@ function dRecognize(b, a, c) {
 }
 $('#dGo').addEventListener('click', async () => {
   D.lines = []; D.way = null; D.mode = null;
-  $('#dFix').hidden = true; $('#dCp').disabled = true; $('#dGo').disabled = true;
+  $('#dFix').hidden = true; $('#dCp').disabled = false; $('#dGo').disabled = true;
   dsum('診斷中，約 15 秒，請不要拔線…');
   dput(`IQOS USB 診斷報告 · ${new Date().toLocaleString('zh-TW', {hour12: false})}`);
   dput(`瀏覽器：${navigator.userAgent}`);
@@ -1080,19 +1084,28 @@ $('#dGo').addEventListener('click', async () => {
     catch (e) { dput(`  FEATURE #${id} 讀取失敗：${e.message}`); }
   }
   dput('— 只讀查詢（用藍牙的指令格式試送）');
+  const stuck = new Set();
   scan: for (const o of (outs.length ? outs.slice(0, 2) : [{id: 0, len: 64}])) for (const [fn, fr] of FRAMINGS) {
+    if (stuck.has(o.id)) break;
     const w = {id: o.id, len: o.len, name: fn, fr};
     let ok = false;
     for (const [label, cmd, a, c] of PROBES) {
+      dput(`  送出 #${o.id}/${fn} ${label}：${hex(Uint8Array.from(fr(cmd)))}`);
       const listen = hidCollect(hd, 900);
       try { await hidSendWay(hd, w, cmd); }
-      catch (e) { dput(`  #${o.id}/${fn} ${label} 送出失敗：${e.message}`); await listen; continue; }
+      catch (e) {
+        dput(`    送出失敗：${e.name} ${e.message}`);
+        await listen;
+        if (e.name === 'Timeout') { stuck.add(o.id); dput(`    報告 #${o.id} 寫入卡住，改試下一個報告`); break; }
+        continue;
+      }
       const got = await listen;
-      dput(`  #${o.id}/${fn} ${label} → ${got.length ? got.map(g => `#${g.id} ${hex(g.b)}`).join(' | ') : '沒有回應'}`);
+      dput(`    回應：${got.length ? got.map(g => `#${g.id} ${hex(g.b)}`).join(' | ') : '沒有回應'}`);
       for (const g of got) { const r = dRecognize(g.b, a, c); if (r) { ok = true; dput(`    ✔ 認出藍牙格式：${r}`); } }
     }
     if (ok) { D.way = w; break scan; }
   }
+  dput(`— 診斷結束${stuck.size ? `（寫入卡住的報告：${[...stuck].map(x => '#' + x).join('、')}）` : ''}`);
   if (D.way) {
     finish(`成功：機子的 USB 用的是跟藍牙一樣的指令格式（報告 #${D.way.id}、${D.way.name}）。${D.mode ? '目前電池模式：' + (D.mode === 'eco' ? 'ECO' : '效能') + '。' : ''}可以用下面的按鍵切換。`, 'ok');
     $('#dFix').hidden = false;
