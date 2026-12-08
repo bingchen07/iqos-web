@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>IQOS 藍牙控制台</title>
-<meta name="claude:search" content="非官方的 IQOS ILUMA 控制網頁，用瀏覽器的 Web Bluetooth 連接裝置，調整亮度、震動提示、FlexPuff、FlexBattery、暫停模式、智慧手勢、自動啟動與鎖定，可一鍵還原預設值，並查看電量、電池電壓、韌體版本與使用統計。另有實驗性的 USB（WebHID）分頁可檢查裝置是否接上 USB、藍牙是否開啟、粗估藍牙訊號距離，並送出原始報告、記錄回應。版面左側是裝置插圖與電量，右側是設定面板，附示範模式與通訊紀錄。">
+<meta name="claude:search" content="非官方的 IQOS ILUMA 控制網頁，用瀏覽器的 Web Bluetooth 連接裝置，調整亮度、震動提示、FlexPuff、FlexBattery、暫停模式、智慧手勢、自動啟動與鎖定，可一鍵還原預設值，並查看電量、電池電壓、韌體版本與使用統計。另有實驗性的 USB（WebHID）分頁可檢查裝置是否接上 USB、藍牙是否開啟、粗估藍牙訊號距離，並用 USB 診斷讀取機子回應，認出格式時可透過 USB 切換效能／ECO 模式。版面左側是裝置插圖與電量，右側是設定面板，附示範模式與通訊紀錄。">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;700;800&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
@@ -259,6 +259,14 @@ footer a{color:inherit}
     <div class="set"><div><b>找不到？</b><small>列出附近所有藍牙裝置，看看機子用什麼名稱廣播</small></div><button class="btn" id="kScanBtn">列出全部</button></div>
     <div class="set"><div><b>訊號強度／粗估距離</b><small class="st" id="kRssi">尚未量測</small><div class="rssibar" id="kRssiBar" hidden><i></i></div></div><button class="btn" id="kRssiBtn">量測</button></div>
   </section>
+  <section class="card" style="margin-top:18px">
+    <h2>USB 診斷</h2>
+    <p class="mute">用 USB 線接上機子後按「開始診斷」。它只送讀取指令（電壓、電池模式、韌體），不會改任何設定。完成後按「複製報告」，把內容貼給 Claude 分析。</p>
+    <div class="row2"><button class="btn pri" id="dGo">開始診斷</button><button class="btn" id="dCp" disabled>複製報告</button></div>
+    <p class="st" id="dSum" style="margin:12px 0 0">尚未診斷</p>
+    <div class="row2" id="dFix" hidden style="margin-top:12px"><button class="btn pri" id="dPerf">透過 USB 切回效能模式</button><button class="btn" id="dEco">切到 ECO</button></div>
+    <textarea id="dOut" readonly spellcheck="false" style="margin-top:12px;min-height:180px" hidden aria-label="診斷報告"></textarea>
+  </section>
   <p class="note" id="uNote" role="status"></p>
   <div class="usb" style="margin-top:18px">
     <section class="card">
@@ -306,7 +314,7 @@ footer a{color:inherit}
 
 <footer>
   <div class="wrap">
-    <p id="ver">版本 6（2026-12-07）· 含訊號強度量測</p>
+    <p id="ver">版本 7（2026-12-08）· 含 USB 診斷</p>
     <p>本工具為第三方非官方專案，與 Philip Morris International 無任何關係；IQOS、ILUMA 為其商標。僅供已成年的裝置擁有者管理自己的裝置設定，使用風險自負。</p>
     <p>藍牙協定參考開源逆向工程專案 <a href="https://github.com/V-VX/iqos">V-VX/iqos</a>（GPL-3.0），本網頁同樣以 GPL-3.0 釋出。需使用電腦或 Android 上的 Chrome / Edge；iPhone 可用支援 Web Bluetooth 的 Bluefy 瀏覽器。</p>
   </div>
@@ -1000,6 +1008,123 @@ async function btRssi() {
 }
 $('#kRssiBtn').addEventListener('click', btRssi);
 usbRefresh(false);
+
+/* ---------- USB 診斷：讀介面資訊，送只讀查詢，判斷 USB 是否用跟藍牙相同的指令格式 ---------- */
+const D = {lines: [], hid: null, way: null, mode: null};
+const h4 = n => '0x' + n.toString(16).padStart(4, '0');
+function dput(t) { D.lines.push(t); const o = $('#dOut'); o.hidden = false; o.value = D.lines.join('\n'); o.scrollTop = o.scrollHeight; }
+function dsum(t, st) { const e = $('#dSum'); e.textContent = t; e.dataset.s = st || ''; }
+function findScp(b, a, c) { for (let i = 0; i + 4 < b.length; i++) if (b[i] === 0 && b[i + 2] === a && b[i + 3] === c) return i; return -1; }
+const FRAMINGS = [['raw', c => c], ['len', c => [c.length, ...c]], ['01len', c => [1, c.length, ...c]]];
+const PROBES = [['讀電壓', C.volt, 0x88, 0x21], ['讀電池模式', C.fb, 0x84, 0x25], ['讀韌體', C.fwS, 0x88, 0x00]];
+async function hidCollect(d, ms) {
+  const got = [], f = e => got.push({id: e.reportId, b: bytesOf(e.data)});
+  d.addEventListener('inputreport', f); await sleep(ms); d.removeEventListener('inputreport', f);
+  return got;
+}
+async function hidSendWay(d, w, scp) {
+  const a = w.fr(scp), out = new Uint8Array(Math.max(w.len || 0, a.length));
+  out.set(a); await d.sendReport(w.id, out);
+}
+function dRecognize(b, a, c) {
+  const i = findScp(b, a, c);
+  if (i < 0) return null;
+  const f = b.slice(i);
+  if (a === 0x84) { D.mode = f[4] === 1 ? 'eco' : 'perf'; return `目前電池模式 = ${D.mode === 'eco' ? 'ECO' : '效能'}`; }
+  if (c === 0x21) return `電壓 ${((f[5] | f[6] << 8) / 1000).toFixed(3)} V`;
+  return `韌體 v${f[6]}.${f[7]}.${f[8]}.${f[9]}`;
+}
+$('#dGo').addEventListener('click', async () => {
+  D.lines = []; D.way = null; D.mode = null;
+  $('#dFix').hidden = true; $('#dCp').disabled = true; $('#dGo').disabled = true;
+  dsum('診斷中，約 15 秒，請不要拔線…');
+  dput(`IQOS USB 診斷報告 · ${new Date().toLocaleString('zh-TW', {hour12: false})}`);
+  dput(`瀏覽器：${navigator.userAgent}`);
+  let hd = null;
+  if (navigator.hid) {
+    try { hd = (await navigator.hid.getDevices()).find(x => x.vendorId === VID) || (await navigator.hid.requestDevice({filters: [{vendorId: VID}]}))[0] || null; }
+    catch (e) { dput(`WebHID 選擇失敗：${e.name} ${e.message}`); }
+  } else dput('WebHID：這個瀏覽器不支援');
+  if (navigator.usb) {
+    try {
+      const ud = (await navigator.usb.getDevices()).filter(x => x.vendorId === VID);
+      if (!ud.length) dput('WebUSB：沒有已授權的裝置（可先按上方「偵測 USB」授權）');
+      for (const u of ud) {
+        dput(`WebUSB 裝置：${u.manufacturerName || ''} ${u.productName || ''}　VID:PID=${h4(u.vendorId)}:${h4(u.productId)}　USB ${u.usbVersionMajor}.${u.usbVersionMinor}　class=${u.deviceClass}/${u.deviceSubclass}/${u.deviceProtocol}`);
+        for (const cfg of u.configurations || []) for (const itf of cfg.interfaces) for (const alt of itf.alternates) {
+          dput(`  介面 #${itf.interfaceNumber} alt${alt.alternateSetting}　class=${alt.interfaceClass}/${alt.interfaceSubclass}/${alt.interfaceProtocol}${alt.interfaceName ? '　' + alt.interfaceName : ''}${itf.claimed ? '（已被佔用）' : ''}`);
+          for (const ep of alt.endpoints) dput(`    端點 ${ep.endpointNumber} ${ep.direction} ${ep.type} ${ep.packetSize}B`);
+        }
+      }
+    } catch (e) { dput(`WebUSB 讀取失敗：${e.name} ${e.message}`); }
+  }
+  const finish = (t, st) => { dsum(t, st); $('#dCp').disabled = false; $('#dGo').disabled = false; };
+  if (!hd) { finish('沒有選到 USB HID 裝置，無法送查詢指令。報告裡已記下 USB 介面資訊，請按「複製報告」貼給 Claude。', 'bad'); return; }
+  try { if (!hd.opened) await hd.open(); }
+  catch (e) { dput(`開啟 HID 失敗：${e.name} ${e.message}`); finish('打不開 USB 裝置。如果官方工具、iqos.best 或其他分頁正連著它，請先關掉再試。', 'bad'); return; }
+  D.hid = hd;
+  dput(`WebHID 裝置：${hd.productName || ''}　VID:PID=${h4(hd.vendorId)}:${h4(hd.productId)}`);
+  const outs = [], feats = [];
+  for (const c of hd.collections || []) {
+    dput(`  集合 usagePage=0x${(c.usagePage || 0).toString(16)} usage=0x${(c.usage || 0).toString(16)}`);
+    for (const [k, n] of [['inputReports', 'in'], ['outputReports', 'out'], ['featureReports', 'feature']]) for (const r of c[k] || []) {
+      dput(`    ${n} #${r.reportId} ${repLen(r)}B`);
+      if (n === 'out') outs.push({id: r.reportId, len: repLen(r)});
+      if (n === 'feature') feats.push(r.reportId);
+    }
+  }
+  dput('— 被動接收 2 秒（看機子會不會主動送資料）');
+  for (const g of await hidCollect(hd, 2000)) dput(`  IN #${g.id} ${hex(g.b)}`);
+  for (const id of feats.slice(0, 4)) {
+    try { dput(`  FEATURE #${id} ${hex(bytesOf(await hd.receiveFeatureReport(id)))}`); }
+    catch (e) { dput(`  FEATURE #${id} 讀取失敗：${e.message}`); }
+  }
+  dput('— 只讀查詢（用藍牙的指令格式試送）');
+  scan: for (const o of (outs.length ? outs.slice(0, 2) : [{id: 0, len: 64}])) for (const [fn, fr] of FRAMINGS) {
+    const w = {id: o.id, len: o.len, name: fn, fr};
+    let ok = false;
+    for (const [label, cmd, a, c] of PROBES) {
+      const listen = hidCollect(hd, 900);
+      try { await hidSendWay(hd, w, cmd); }
+      catch (e) { dput(`  #${o.id}/${fn} ${label} 送出失敗：${e.message}`); await listen; continue; }
+      const got = await listen;
+      dput(`  #${o.id}/${fn} ${label} → ${got.length ? got.map(g => `#${g.id} ${hex(g.b)}`).join(' | ') : '沒有回應'}`);
+      for (const g of got) { const r = dRecognize(g.b, a, c); if (r) { ok = true; dput(`    ✔ 認出藍牙格式：${r}`); } }
+    }
+    if (ok) { D.way = w; break scan; }
+  }
+  if (D.way) {
+    finish(`成功：機子的 USB 用的是跟藍牙一樣的指令格式（報告 #${D.way.id}、${D.way.name}）。${D.mode ? '目前電池模式：' + (D.mode === 'eco' ? 'ECO' : '效能') + '。' : ''}可以用下面的按鍵切換。`, 'ok');
+    $('#dFix').hidden = false;
+  } else finish('網頁認不出機子的 USB 回應格式（跟藍牙不同）。請按「複製報告」，把整份內容貼給 Claude 分析。', 'bad');
+});
+async function dSetMode(eco) {
+  const d = D.hid, w = D.way;
+  if (!d || !w) return;
+  const want = eco ? 'eco' : 'perf', name = eco ? 'ECO' : '效能';
+  dsum(`正在切到${name}…`);
+  try {
+    await hidSendWay(d, w, C.fbSet(eco));
+    await sleep(150);
+    const listen = hidCollect(d, 1200);
+    await hidSendWay(d, w, C.fb);
+    const got = await listen;
+    let mode = null;
+    for (const g of got) { const i = findScp(g.b, 0x84, 0x25); if (i >= 0) mode = g.b[i + 4] === 1 ? 'eco' : 'perf'; }
+    dput(`— 切到${name}：回讀 ${got.map(g => hex(g.b)).join(' | ') || '沒有回應'}`);
+    if (mode === want) { D.mode = mode; dsum(`完成：目前電池模式是${name}。`, 'ok'); }
+    else if (mode) dsum(`指令送出了，但回讀仍是${mode === 'eco' ? 'ECO' : '效能'}。請按「複製報告」貼給 Claude。`, 'bad');
+    else dsum('指令送出了，但沒有讀到確認回應。請按「複製報告」貼給 Claude。', 'bad');
+  } catch (e) { dput(`切換失敗：${e.message}`); dsum('切換失敗：' + e.message, 'bad'); }
+}
+$('#dPerf').addEventListener('click', () => dSetMode(false));
+$('#dEco').addEventListener('click', () => dSetMode(true));
+$('#dCp').addEventListener('click', async e => {
+  const b = e.currentTarget;
+  try { await navigator.clipboard.writeText(D.lines.join('\n')); b.textContent = '已複製'; }
+  catch (err) { $('#dOut').select(); b.textContent = '請手動複製下方文字'; }
+  setTimeout(() => { b.textContent = '複製報告'; }, 2000);
+});
 
 /* ---------- 分頁 ---------- */
 function route() {
